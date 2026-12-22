@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Ekspertiza</title>
+<link rel="icon" href="icon.png">
+<!-- Hamma fayllar bitta versiyada yuklansin (eski nusxa aralashib qolmasin) -->
+<script>try{if(localStorage.getItem('z18:zamTheme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+<script>document.write('<script src="version.js?t=' + Date.now() + '"><\/script>');</script>
+<script>(function () {
+  var v = encodeURIComponent(window.ZAM_VERSION || Date.now());
+  document.write('<link rel="stylesheet" id="appcss" href="app.css?v=' + v + '">');
+  // supabase.js va docx.iife.js (1,3 MB) ochilishda yuklanmaydi — kerak bo'lganda dasturning o'zi yuklaydi
+  window.ZAM_ASSETS = ['config.js?t=' + Date.now(), 'docxgen.js?v=' + v, 'ovoz.js?v=' + v, 'app.js?v=' + v];
+})();</script>
+</head>
+<body>
+<div id="root"></div>
+<script>window.ZAM_ASSETS.forEach(function (f) { document.write('<script src="' + f + '"><\/script>'); });</script>
+</body>
+</html>

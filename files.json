@@ -1,0 +1,55 @@
+{
+ "version": "1.8.0",
+ "files": [
+  {
+   "p": "app.css",
+   "size": 101830,
+   "sha": "c198fb1600103a17169464bc4a49b4db3aac13fcc41e48edb6c35ac4415db971"
+  },
+  {
+   "p": "app.js",
+   "size": 323797,
+   "sha": "9a74646d9c33f3c1d224337dc2d9e771b307587ece13f509caa20654e80ece8b"
+  },
+  {
+   "p": "docxgen.js",
+   "size": 8638,
+   "sha": "c6d447903bd6f1fc3b131d6abdd194c05c40842aafa0db0da691dabaa841826c"
+  },
+  {
+   "p": "icon.png",
+   "size": 77636,
+   "sha": "09a77c58572e7343247ef96bd277ab7dedf579407d244230e2ae96833a12ac84"
+  },
+  {
+   "p": "index.html",
+   "size": 1102,
+   "sha": "2716f1ef109dd2b1ef8e6564619e7fb5adcaeb497658f9350049f9bf71f21e03"
+  },
+  {
+   "p": "ovoz.js",
+   "size": 10609,
+   "sha": "dc173509f500d138c572ce8515612ca58b14b243a947ded40659c2e59c8e9108"
+  },
+  {
+   "p": "vendor/docx.iife.js",
+   "size": 1073322,
+   "sha": "1280b200b7384c883a64e524ec9281c09e92d3e0016d459d1f58a2c30b62ec0a"
+  },
+  {
+   "p": "vendor/exceljs.min.js",
+   "size": 947702,
+   "sha": "7e49da68588e250dbb8bba190d2caa8ab3787cc0284bda1d8b2f805c4df742c9"
+  },
+  {
+   "p": "vendor/supabase.js",
+   "size": 222811,
+   "sha": "41d8bb734a812c41b876a55beb410fe817b5f3910effa2c0cae5199efdd1e474"
+  },
+  {
+   "p": "version.js",
+   "size": 30,
+   "sha": "99ae433f573faa0cf2d997e21fe3b5b2f74c0cfb5afad2a1d20209355b8b7301"
+  }
+ ]
+}
