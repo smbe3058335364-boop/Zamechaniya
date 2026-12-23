@@ -487,7 +487,7 @@ function topBar() {
     ${u && canSeeFin() ? `<button class="btn ${S.view === 'report' ? 'primary' : ''}" data-act="go-report" title="Hisobot (yana bossangiz — ishlar ro‘yxati)">📊<span class="lbl">Hisobot</span></button>` : ''}
     ${u && u.role === 'admin' ? `<button class="btn alfbtn nolat ${ALF.on() ? 'on' : ''}" data-act="alifbo" title="${ALF.on() ? 'Hozir: yangi alifbo (Ö, Ğ, Ş, Ç). Bosilsa — amaldagi alifboga qaytariladi' : 'Hozir: amaldagi alifbo (oʻ, gʻ, sh, ch). Bosilsa — yangi alifboga o‘tkaziladi'}"><b class="alfic">${ALF.on() ? 'Öğ' : 'Oʻ'}</b><span class="lbl">${ALF.on() ? 'Yangi alifbo' : 'Amaldagi alifbo'}</span></button>` : ''}
     ${u && u.role === 'admin' ? `<div class="modesw" title="Admin ko‘rinishi"><button class="${adminLead() ? '' : 'on'}" data-act="admin-mode" data-m="exp" title="Ekspert tomoni: zamechaniyalar">📝<span class="lbl"> Ekspert</span></button><button class="${adminLead() ? 'on' : ''}" data-act="admin-mode" data-m="lead" title="Boshqaruv tomoni: pul, to‘lovlar, hisobot">🏢<span class="lbl"> Boshqaruv</span></button></div>` : ''}
-    ${u && isLead() ? `<button class="btn ${['staff', 'pays'].includes(S.view) ? 'primary' : ''}" data-act="dock-staff" title="Xodimlar va to‘lovlar">👥<span class="lbl">Xodimlar</span></button>` : ''}
+    ${u && isLead() ? `<button class="btn ${['staff', 'pays'].includes(S.view) ? 'primary' : ''}" data-act="dock-staff" title="Avans berish va to‘lovlar">💰<span class="lbl">Avans berish</span></button>` : ''}
     ${u ? `<div class="tmore ${S.moreOpen ? 'open' : ''}"><button class="btn icon-btn tm-toggle" data-act="more" title="Yana">⋯</button><div class="tm-items">
       <button class="btn icon-btn ext-btn" data-act="ext-site" title="${esc(u.role === 'admin' ? 'https://supabase.com/' : extSite())}">🌐<span class="tm-l">${u.role === 'admin' ? 'Supabase' : 'Sayt'}</span></button>
       <span class="zoomctl" title="Yozuv o‘lchami"><button class="btn icon-btn" data-act="zoom" data-d="-1" title="Yozuvni kichraytirish" ${S.zoom <= ZOOMS[0] ? 'disabled' : ''}>A−</button><span class="zv">${Math.round(S.zoom * 100)}%</span><button class="btn icon-btn" data-act="zoom" data-d="1" title="Yozuvni kattalashtirish" ${S.zoom >= ZOOMS[ZOOMS.length - 1] ? 'disabled' : ''}>A+</button></span>
@@ -686,7 +686,7 @@ async function afterLogin() {
   S.users = (await IDB.get('kv', 'users')) || [];
   applyMyRole(); render();
   loadUsers().then(() => softRender());
-  if (isCust()) { S.view = 'cust'; S.custPid = null; S.custNew = false; S.custSent = null; render(); }
+  if (isCust()) { S.view = 'cust'; S.custPid = null; S.custNew = false; S.custSent = null; S.custProf = false; render(); }
   sync(); if (!isCust()) connectLive(); askNotifyPermission();
   S.myPay = (await IDB.get('kv', 'myPay:' + (S.user && S.user.id))) || []; loadMyPay().then(softRender);
 }
@@ -1154,6 +1154,32 @@ async function makeWord(n) {
   } catch (e) { console.error(e); toast('⚠️ Word yasashda xato: ' + e.message, 5000); }
 }
 
+// buyurtmachiga zamechaniya PDF holatda beriladi (ko'rinishi Word bilan bir xil)
+async function makePdf(n) {
+  const p = getDoc(S.projectId); if (!p) return;
+  toast('PDF tayyorlanmoqda…');
+  try {
+    if (isCust() && (p.data.experts || []).some(id => !userById(id))) await loadUsers();
+    const items = []; const sn = Object.fromEntries(docs('section').map(x => [x.id, x.data.name]));
+    for (const it of itemsOf(p.id, n)) {
+      const images = [];
+      for (const id of it.data.images || []) { const r = await getImage(id); if (r) images.push({ src: `data:${r.mime || 'image/jpeg'};base64,${r.data}`, w: r.w, h: r.h }); }
+      items.push({ section: it.data.sectionId, title: sn[it.data.sectionId] || '', text: it.data.text, images });
+    }
+    const experts = (p.data.experts || []).map(id => userById(id)).filter(Boolean).map(u => {
+      const sg = getDoc(`sign:${p.id}:${u.id}`);
+      return { shortName: u.shortName, signed: !!(sg && sg.data.signed), signature: u.signature ? { src: u.signature, w: u.signatureW, h: u.signatureH } : null };
+    });
+    const rd = roundDoc(p.id, n);
+    let dx = { settings: settings(), project: p.data, round: { n, comment: rd ? rd.data.comment : '' }, items, experts };
+    if (ALF.on()) dx = ALF.deep(dx);
+    await loadScript('vendor/pdfmake.min.js'); await loadScript('vendor/pdffonts.js'); await loadScript('pdfgen.js');
+    const def = await PdfGen.build(dx);
+    const blob = await new Promise((res, rej) => { try { pdfMake.createPdf(def).getBlob(res); } catch (e) { rej(e); } });
+    downloadBlob(blob, PdfGen.fileName(dx.project, n));
+  } catch (e) { console.error(e); toast('⚠️ PDF yasashda xato: ' + e.message, 5000); }
+}
+
 // ---------- admin ----------
 function viewAdmin() {
   const t = S.adminTab;
@@ -1578,7 +1604,7 @@ function batchWorkers(b) {
   for (const { p, f } of b.items) for (const w of f.workers) { if (!w.userId) continue; const r = per[w.userId] = per[w.userId] || { sum: 0, n: 0 }; r.sum += finAmount(f, w); r.n++; }
   return Object.entries(per).sort((a, c) => c[1].sum - a[1].sum);
 }
-const staffTabs = cur => `<div class="stabs"><button class="${cur === 'staff' ? 'on' : ''}" data-act="staff-tab" data-t="staff">👥 Xodimlar va avanslar</button><button class="${cur === 'pays' ? 'on' : ''}" data-act="staff-tab" data-t="pays">💸 To‘lovlar (kunlar bo‘yicha)</button></div>`;
+const staffTabs = cur => `<div class="stabs"><button class="${cur === 'staff' ? 'on' : ''}" data-act="staff-tab" data-t="staff">💰 Avans berish</button><button class="${cur === 'pays' ? 'on' : ''}" data-act="staff-tab" data-t="pays">💸 To‘lovlar (kunlar bo‘yicha)</button></div>`;
 function viewPays() {
   return `<main class="mreport">${staffTabs('pays')}<div class="rhead"><h1>Ishchilarga to‘lovlar</h1><span class="grow"></span><span class="small muted">belgi qo‘yilgan kun bo‘yicha papkalar</span></div>
     ${payBatches().length ? batchPanel(true) : `<div class="empty">Hali to‘lov yo‘q.${canPay() ? ' Ishlar ro‘yxatida ishning chap tomonidagi katakchaga belgi qo‘ysangiz, shu kun belgilangan ishlar bitta papkaga yig‘iladi.' : ''}</div>`}</main>`;
@@ -1874,7 +1900,7 @@ function advUserHtml(u, r) {
 function viewStaff() {
   const D = staffData();
   return `<main class="mreport">
-    ${staffTabs('staff')}<div class="rhead"><h1>Xodimlar</h1>${(t => t ? `<span class="sf-tot" title="Barcha xodimlarning to‘lanmagan avanslari">avanslar qoldig‘i <b>−${fmtN(t)}</b></span>` : '')(D.reduce((x, [, r]) => x + r.advLeft, 0))}<span class="grow"></span><span class="small muted">eng ko‘p olganidan boshlab</span></div>
+    ${staffTabs('staff')}<div class="rhead"><h1>Avans berish</h1>${(t => t ? `<span class="sf-tot" title="Barcha xodimlarning to‘lanmagan avanslari">avanslar qoldig‘i <b>−${fmtN(t)}</b></span>` : '')(D.reduce((x, [, r]) => x + r.advLeft, 0))}<span class="grow"></span><span class="small muted">eng ko‘p olganidan boshlab</span></div>
     <div class="stf">${D.map(([id, r], i) => { const u = userById(id); const open = S.reportUser === id; return `
       <div class="sf-r ${open ? 'open' : ''}" data-act="rep-user" data-id="${esc(id)}">
         <span class="sf-n">${i + 1}</span>${avaHtml(u || { shortName: '?' }, 34)}
@@ -2705,9 +2731,10 @@ document.addEventListener('click', async e => {
   else if (a === 'cu-new') cuOpen({ custNew: true });
   else if (a === 'cu-home') cuClose();
   else if (a === 'cu-f') { S.custF = id; render(); }
+  else if (a === 'cu-prof') cuOpen({ custProf: true });
   else if (a === 'cu-open') { cuOpen({ custPid: id }); custMarkSeen(id); }
   else if (a === 'cu-copy') { copyText(el.dataset.code || ''); }
-  else if (a === 'cu-word') { if (S.custPid) { S.projectId = S.custPid; makeWord(+el.dataset.n); custMarkSeen(S.custPid, +el.dataset.n, true); } }
+  else if (a === 'cu-word') { if (S.custPid) { S.projectId = S.custPid; makePdf(+el.dataset.n); custMarkSeen(S.custPid, +el.dataset.n, true); } }
   else if (a === 'cu-filessent') { custFilesSent(+el.dataset.n || 1); }
   else if (a === 'cu-tg') { clip(el.dataset.code || ''); }
   else if (a === 'cu-xfile') { if (S.custPid) xfileDownload(S.custPid); }
@@ -2941,6 +2968,7 @@ document.addEventListener('submit', async e => {
   if (e.target.id === 'custLoginForm') { e.preventDefault(); custLogin(Object.fromEntries(new FormData(e.target))); }
   if (e.target.id === 'regForm') { e.preventDefault(); doRegister(Object.fromEntries(new FormData(e.target))); }
   if (e.target.id === 'cuNewForm') { e.preventDefault(); custNewSubmit(e.target); }
+  if (e.target.id === 'cuProfForm') { e.preventDefault(); custProfSave(e.target); }
   if (e.target.id === 'loginForm') { e.preventDefault(); const f = new FormData(e.target); doLogin(String(f.get('login')).trim(), String(f.get('password'))); }
   if (e.target.id === 'userForm') {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
@@ -3158,7 +3186,7 @@ function tgLink(text) {
 }
 function tgText(p, n) {
   const d = p.data; const no = d.number ? `Hujjat № ${d.number}` : `Ariza kodi: ${d.code || ''}`;
-  return `${no}${d.number && d.code ? ` (ariza ${d.code})` : ''}\n${n > 1 ? `${n}-bosqich: tuzatilgan hujjatlar` : 'Ekspertizaga hujjatlar'}\nObyekt: ${d.short || d.name || ''}\nBuyurtmachi: ${S.user ? S.user.fullName : ''}`;
+  return `${no}${d.number && d.code ? ` (ariza ${d.code})` : ''}\n${n > 1 ? `${n}-bosqich: tuzatilgan hujjatlar` : 'Ekspertizaga hujjatlar'}\nObyekt: ${d.short || d.name || ''}${d.basisName || d.basisNo ? `\nAsos: ${[d.basisName, d.basisNo ? '№ ' + d.basisNo : ''].filter(Boolean).join(' ')}` : ''}\nBuyurtmachi: ${S.user ? S.user.fullName : ''}`;
 }
 const custCode = () => 'A-' + Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, '7');
 const cresDoc = (pid, n) => getDoc(`cres:${pid}:${n}`);
@@ -3243,15 +3271,16 @@ function cuCat(p) { const s = custState(p); return s.cls === 'warn' ? 'act' : s.
 function viewCust() {
   const st = settings();
   const my = docs('project').sort((a, b) => (b.data.createdAt || 0) - (a.data.createdAt || 0));
-  const open = !!(S.custNew || S.custSent || S.custPid);
+  const open = !!(S.custNew || S.custSent || S.custPid || S.custProf);
   const head = `<header class="cu-top"><div class="cu-brand"><img src="icon.png" alt=""><div><b>${esc(st.company || 'Ekspertiza')}</b><span>Buyurtmachi kabineti</span></div></div>
-    <div class="cu-right"><button class="cu-mine ${open ? '' : 'on'}" data-act="cu-home" title="Ishlar ro‘yxati (Esc)">📋 <span>Mening ishlarim</span> <b>${my.length}</b></button>${contactHtml()}<button class="cu-out" data-act="logout">Chiqish</button></div></header>`;
+    <div class="cu-right"><button class="cu-mine ${open ? '' : 'on'}" data-act="cu-home" title="Ishlar ro‘yxati (Esc)">📋 <span>Mening ishlarim</span> <b>${my.length}</b></button>${contactHtml()}<button class="cu-prof" data-act="cu-prof" title="Ma’lumotlarim: nom, telefon, login, parol">👤 <span>Profil</span></button><button class="cu-out" data-act="logout">Chiqish</button></div></header>`;
   const cnt = { all: my.length, act: 0, work: 0, done: 0, rad: 0 }; my.forEach(p => cnt[cuCat(p)]++);
   const f = cnt[S.custF] ? S.custF : 'all';
   const list = f === 'all' ? my : my.filter(p => cuCat(p) === f);
   const tab = (k, t) => (k === 'all' || cnt[k]) ? `<button class="cu-tab ${f === k ? 'on' : ''} ${k}" data-act="cu-f" data-id="${k}">${t} <b>${cnt[k]}</b></button>` : '';
   let modalHtml = '';
-  if (S.custNew) modalHtml = viewCustNew();
+  if (S.custProf) modalHtml = viewCustProf();
+  else if (S.custNew) modalHtml = viewCustNew();
   else { const sent = S.custSent && getDoc(S.custSent); if (sent) modalHtml = viewCustSent(sent); else { const p = S.custPid && getDoc(S.custPid); if (p) modalHtml = viewCustWork(p); } }
   return head + `<main class="cu cu-list">
     <div class="cu-hello"><h1>Mening ishlarim</h1><span>${esc(S.user.fullName || '')}</span></div>
@@ -3267,15 +3296,42 @@ function viewCust() {
 document.addEventListener('click', e => { if (e.target.classList && e.target.classList.contains('cu-ov')) cuClose(); });
 // buyurtmachi oynasi: ochish/yopish — Esc va sichqonchaning «orqaga» tugmasi ham yopadi
 function cuOpen(st) {
-  const was = !!(S.custNew || S.custSent || S.custPid);
-  Object.assign(S, { custNew: false, custSent: null, custPid: null }, st);
+  const was = !!(S.custNew || S.custSent || S.custPid || S.custProf);
+  Object.assign(S, { custNew: false, custSent: null, custPid: null, custProf: false }, st);
   try { was ? history.replaceState({ cu: 1 }, '') : history.pushState({ cu: 1 }, ''); } catch (e) {}
   render(); const m = $('.cu-modal'); if (m) m.scrollTop = 0;
 }
 function cuClose(fromHistory) {
-  if (!(S.custNew || S.custSent || S.custPid)) return;
+  if (!(S.custNew || S.custSent || S.custPid || S.custProf)) return;
   if (!fromHistory && history.state && history.state.cu) { history.back(); return; }
-  S.custNew = false; S.custSent = null; S.custPid = null; render();
+  S.custNew = false; S.custSent = null; S.custPid = null; S.custProf = false; render();
+}
+// buyurtmachi o'z ma'lumotlarini o'zgartiradi (joriy parol bilan tasdiqlanadi)
+function viewCustProf() {
+  const u = S.user;
+  return `<main class="cu">
+    <h1 class="cu-h1">Mening ma’lumotlarim</h1>
+    <form id="cuProfForm" class="cu-box" autocomplete="off">
+      <label class="fl">Firma nomi *</label><input class="inp" name="org" required maxlength="200" value="${esc(u.fullName || '')}">
+      <label class="fl">Mas’ul shaxs (F.I.Sh.)</label><input class="inp" name="person" maxlength="120" value="${esc(u.shortName && u.shortName !== u.fullName ? u.shortName : '')}">
+      <div class="cu-2"><div><label class="fl">Telefon raqami *</label><input class="inp" name="phone" type="tel" required maxlength="30" value="${esc(u.phone || '')}"></div>
+      <div><label class="fl">INN (STIR)</label><input class="inp" name="inn" maxlength="20" value="${esc(u.inn || '')}"></div></div>
+      <div class="cu-2"><div><label class="fl">Login *</label><input class="inp" name="login" required maxlength="40" value="${esc(u.login || '')}" autocomplete="off"></div>
+      <div><label class="fl">Yangi parol <small class="muted">(o‘zgartirmasangiz bo‘sh qoldiring)</small></label><input class="inp" name="newPass" type="password" minlength="4" autocomplete="new-password"></div></div>
+      <label class="fl">Joriy parolingiz * <small class="muted">(o‘zgarishlarni tasdiqlash uchun)</small></label><input class="inp" name="oldPass" type="password" required autocomplete="current-password">
+      <div class="err" id="cuProfErr"></div>
+      <button class="cu-btn">Saqlash</button>
+    </form></main>`;
+}
+async function custProfSave(form) {
+  const f = Object.fromEntries(new FormData(form)); const err = $('#cuProfErr'); if (err) err.textContent = '';
+  if (f.newPass && String(f.newPass).length < 4) { if (err) err.textContent = 'Yangi parol kamida 4 belgi bo‘lsin'; return; }
+  try {
+    const u = await trpc('zam_cust_self', { p_org: String(f.org || '').trim(), p_person: String(f.person || '').trim(), p_phone: String(f.phone || '').trim(),
+      p_inn: String(f.inn || '').trim(), p_login: String(f.login || '').trim(), p_old: String(f.oldPass || ''), p_new: String(f.newPass || '') });
+    S.user = { ...S.user, ...u }; await IDB.put('kv', 'session', { token: S.token, user: S.user });
+    scheduleSync(100); toast('✅ Ma’lumotlaringiz saqlandi', 4000); cuClose();
+  } catch (e) { if (err) err.textContent = e.status ? e.message : 'Serverga ulanib bo‘lmadi — internetni tekshiring'; }
 }
 function viewCustNew() {
   return `<main class="cu">
@@ -3284,8 +3340,10 @@ function viewCustNew() {
       <label class="fl">Obyekt nomi *</label><textarea class="inp" name="name" required style="min-height:84px" placeholder="Viloyat, tuman, manzil … qurilishi loyihasi"></textarea>
       <label class="fl">Qisqacha nomi</label><input class="inp" name="short" placeholder="Masalan: savdo do‘koni">
       <label class="fl">Loyiha tashkiloti</label><input class="inp" name="designOrg">
-      <label class="fl">Bog‘lanish uchun telefon</label><input class="inp" name="phone" type="tel" value="${esc(S.user.phone || '')}">
-      <p class="cu-note">Hujjat raqamini tashkilot beradi. «Yuborish» ni bosganingizda Telegram ochiladi — hujjat fayllarini o‘sha yerga yuborasiz.</p>
+      <div class="cu-2"><div><label class="fl">Asos hujjat nomi *</label><input class="inp" name="basisName" required placeholder="Masalan: shartnoma, ariza, xat"></div>
+      <div><label class="fl">Asos hujjat raqami *</label><input class="inp" name="basisNo" required placeholder="Masalan: 15/2026 yoki 15.12.2026 dagi 245-son"></div></div>
+      <div class="cu-me">Buyurtmachi: <b>${esc(S.user.fullName || '')}</b>${S.user.phone ? ` · ${esc(S.user.phone)}` : ''} <button type="button" class="cu-link" data-act="cu-prof">o‘zgartirish</button></div>
+      <p class="cu-note">Hujjat raqamini tashkilot beradi. «Yuborish» ni bosganingizda Telegram ochiladi — xabar o‘zi yozilgan bo‘ladi, hujjat fayllarini o‘sha yerga yuborasiz.</p>
       <button class="cu-btn">${cuIco.tg} Yuborish</button>
     </form></main>`;
 }
@@ -3303,7 +3361,7 @@ function viewCustSent(p) {
       <div class="cu-okic">${cuIco.check}</div>
       <h1 class="cu-h1">Ariza yuborildi</h1>
       <div class="cu-code">Ariza kodingiz: <b>${esc(p.data.code || '')}</b></div>
-      <p class="cu-note">Telegram ochildi — hujjat fayllarini o‘sha yerga yuboring:</p>
+      <div class="cu-tgnote">📎 Telegram’da xabar yozilgan holda ochildi.<br><b>Endi hujjat fayllarini shu Telegram chatiga yuboring</b>, so‘ng shu yerga qaytib «✅ Hujjatlarni yubordim» ni bosing.</div>
       ${tgSteps(p)}
     </div>
     <button class="cu-btn light" data-act="cu-open" data-id="${esc(p.id)}">Ish tartibini ko‘rish ›</button>
@@ -3318,7 +3376,7 @@ function viewCustWork(p) {
     const line = last ? '' : `<span class="cu-line ${x.st === 'done' ? 'done' : ''}"></span>`;
     let act = '';
     if (x.act === 'tg' && x.st === 'cur') act = `<div class="cu-act">${tgSteps(p)}</div>`;
-    if (x.act === 'word') act += `<button class="cu-btn" data-act="cu-word" data-n="${x.n}">${cuIco.down} ${x.n}-zamechaniyani yuklab olish (Word)</button>`;
+    if (x.act === 'word') act += `<button class="cu-btn" data-act="cu-word" data-n="${x.n}">${cuIco.down} ${x.n}-zamechaniyani yuklab olish (PDF)</button>`;
     if (x.resend) act += `<div class="cu-up"><b>Tuzatilgan hujjatlarni yuboring</b><span>Zamechaniyalarni tuzatib, fayllarni Telegram orqali yuboring.</span>${tgSteps(p, x.resend)}</div>`;
     if (x.act === 'xfile') act += `<button class="cu-btn ok" data-act="cu-xfile">${cuIco.down} Xulosani yuklab olish</button>`;
     return `<div class="cu-step ${x.st} ${x.warn ? 'warn' : ''}"><div class="cu-rail">${dot}${line}</div>
@@ -3409,7 +3467,7 @@ async function doRegister(f) {
 async function custNewSubmit(form) {
   const fd = new FormData(form); const name = String(fd.get('name') || '').trim(); if (!name) return;
   const code = custCode(); const id = nid('p'); const now = Date.now();
-  const data = { name, short: String(fd.get('short') || '').trim(), designOrg: String(fd.get('designOrg') || '').trim(), phone: String(fd.get('phone') || '').trim(),
+  const data = { name, short: String(fd.get('short') || '').trim(), designOrg: String(fd.get('designOrg') || '').trim(), phone: S.user.phone || '', basisName: String(fd.get('basisName') || '').trim(), basisNo: String(fd.get('basisNo') || '').trim(),
     customer: S.user.fullName, customerId: S.user.id, code, experts: [], currentRound: 1, ready: false, createdAt: now, createdBy: S.user.id, createdByName: S.user.shortName };
   // Telegram'ni darhol ochamiz (keyin ochilsa brauzer to'sib qo'yadi) — xabar matni tayyor holda
   const tg = tgLink(tgText({ data }, 1));
@@ -3508,6 +3566,7 @@ function arizaBanner() {
   return `<div class="card ariza-card"><h2>📥 Buyurtmachilardan yangi arizalar (${L.length})</h2>
     ${L.map(p => `<div class="ariza-row"><div class="grow"><b>${esc(p.data.name || '')}</b>
       <div class="small muted">Ariza <b>${esc(p.data.code || '')}</b> · ${esc(p.data.customer || '')} · ${esc(p.data.phone || '')} · ${esc(cuDate(p.data.createdAt))}</div>
+      ${p.data.basisName || p.data.basisNo ? `<div class="small">📄 Asos hujjat: <b>${esc(p.data.basisName || '')}</b>${p.data.basisNo ? ' № ' + esc(p.data.basisNo) : ''}</div>` : ''}
       <div class="small">${p.data.filesSent ? `📎 Buyurtmachi hujjatlarni Telegram’ga yubordi: ${esc(cuDate(p.data.filesSent))}` : '⏳ Hujjat fayllari hali yuborilmagan'}</div></div>
       <button class="btn sm primary" data-act="ariza-ok" data-id="${esc(p.id)}">✅ Qabul qilish</button>
       <button class="btn sm" data-act="ariza-rad" data-id="${esc(p.id)}">Rad etish</button></div>`).join('')}
@@ -3556,10 +3615,10 @@ function custInfoHtml(p) {
   const xf = xfileDoc(p.id);
   return `<div class="card cust-info">
     <div><b>👤 Buyurtmachi:</b> ${esc(p.data.customer || (u && u.fullName) || '')}${(p.data.phone || (u && u.phone)) ? ' · ' + esc(p.data.phone || u.phone) : ''}${p.data.code ? ' · ariza ' + esc(p.data.code) : ''}</div>
+    ${p.data.basisName || p.data.basisNo ? `<div class="small">📄 Asos hujjat: <b>${esc(p.data.basisName || '')}</b>${p.data.basisNo ? ' № ' + esc(p.data.basisNo) : ''}</div>` : ''}
     ${res.map(x => `<div class="cust-res">${esc(x)}</div>`).join('')}
     ${mgr ? (() => { const L = []; for (let r = 1; r <= cur; r++) { const c = getDoc(`cseen:${p.id}:${r}`); if (c) L.push(`${r}-zamechaniya: ${c.data.dlAt ? '⬇ yuklab oldi ' + cuDate(c.data.dlAt) : '👁 ko‘rdi ' + cuDate(c.data.seenAt)}`); } return L.length ? `<div class="small muted" style="margin-top:6px">${esc(L.join(' · '))}</div>` : ''; })() : ''}
     <div class="row wrap" style="gap:8px;margin-top:8px">
-      ${DESKTOP && DESKTOP.workFolder ? `<button class="btn sm" data-act="work-folder" data-n="${cur}">📁 ${cur}-zamechaniya papkasi</button>` : ''}
       ${xf ? `<button class="btn sm" data-act="xf-get">📄 Xulosa: ${esc(xf.data.name || '')}</button>` : ''}
       ${mgr ? `<label class="btn sm primary">📤 ${xf ? 'Xulosani almashtirish' : 'Xulosani yuklash (buyurtmachi ko‘radi)'}<input type="file" id="xfInput" hidden></label>` : ''}
       ${mgr && xf ? `<button class="btn sm red" data-act="xf-del">O‘chirish</button>` : ''}

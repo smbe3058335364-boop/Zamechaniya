@@ -1,15 +1,15 @@
 {
- "version": "1.8.1",
+ "version": "1.8.2",
  "files": [
   {
    "p": "app.css",
-   "size": 106115,
-   "sha": "ee2c30854cff9126d84b0c7c1d33f871ce02297b09cc64936dd8c74ee6a2881d"
+   "size": 106993,
+   "sha": "2f032e4810530f62d9cf3155c9011fa7864aed05707a22f3b4071c794f41e431"
   },
   {
    "p": "app.js",
-   "size": 332514,
-   "sha": "b08c00628b53b255572199562d422999b0578eeb323265aa1b5ad4aedc974de0"
+   "size": 338128,
+   "sha": "d8aa442c8611700797932415f07d95084ae5e1cbc8095567e29d798c7336a122"
   },
   {
    "p": "docxgen.js",
@@ -32,6 +32,11 @@
    "sha": "dc173509f500d138c572ce8515612ca58b14b243a947ded40659c2e59c8e9108"
   },
   {
+   "p": "pdfgen.js",
+   "size": 5967,
+   "sha": "bea0b351fc7c0bf4ef7dd95e9ce91aeb2c5e35dee21401487807b9a8ed70e5aa"
+  },
+  {
    "p": "vendor/docx.iife.js",
    "size": 1073322,
    "sha": "1280b200b7384c883a64e524ec9281c09e92d3e0016d459d1f58a2c30b62ec0a"
@@ -42,6 +47,16 @@
    "sha": "7e49da68588e250dbb8bba190d2caa8ab3787cc0284bda1d8b2f805c4df742c9"
   },
   {
+   "p": "vendor/pdffonts.js",
+   "size": 966739,
+   "sha": "7333214926b08aa46070f95dc16f702013863f032096cc6197dde9b9e14062af"
+  },
+  {
+   "p": "vendor/pdfmake.min.js",
+   "size": 1399635,
+   "sha": "4410187c36ed6dd8cbfbaeea5b6fab6244238b3479c6de1cfe125d2c61fc2ba0"
+  },
+  {
    "p": "vendor/supabase.js",
    "size": 222811,
    "sha": "41d8bb734a812c41b876a55beb410fe817b5f3910effa2c0cae5199efdd1e474"
@@ -49,7 +64,7 @@
   {
    "p": "version.js",
    "size": 30,
-   "sha": "64339fb00907996e126531eb5488f6ad0245c277c28d1f73fbc030d07e566ae5"
+   "sha": "adfd462aef535d7991eebe33174154401f0f9d5b6bc5d1526759cab7cc02fc57"
   }
  ]
 }

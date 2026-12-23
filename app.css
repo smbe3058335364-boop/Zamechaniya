@@ -1509,7 +1509,7 @@ html.dark .cl-no{background:#2b3150;color:#c7cdfa}
 body:has(.cu-ov){overflow:hidden}
 @media(max-width:560px){.cu-ov{padding:0;align-items:flex-end}.cu-modal{max-height:92vh;border-radius:20px 20px 0 0}}
 @keyframes cuf{from{opacity:0}to{opacity:1}}@keyframes cup{from{transform:translateY(14px);opacity:.6}to{transform:none;opacity:1}}
-:root{--zamver:"1.8.1"}
+:root{--zamver:"1.8.2"}
 .cu-done{padding:12px;border-radius:12px;background:#dcfce7;color:#166534;font-weight:600;text-align:center}
 .cu-org{display:flex;flex-direction:column;align-items:center;gap:2px;margin:8px 0 4px;text-align:center}
 .cu-org b{font-size:16px;letter-spacing:.02em;color:var(--text,#0f172a)}.cu-org span{font-size:12px;color:var(--mute,#64748b);text-transform:uppercase;letter-spacing:.08em}
@@ -1519,3 +1519,11 @@ body:has(.cu-ov){overflow:hidden}
 .custmode .chkline.big{font-size:15px}
 .custmode .custmode-f{display:none;margin-top:8px}.custmode.on .custmode-f{display:block}
 html.dark .custmode.on{background:rgba(30,58,138,.18);border-color:#3b5bab}
+/* 1.8.2 */
+.cu-prof{display:inline-flex;align-items:center;gap:5px;min-height:40px;padding:0 12px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;color:#0f172a;font:600 14px Inter,system-ui,sans-serif;cursor:pointer}
+.cu-prof:hover{background:#f8fafc}@media(max-width:640px){.cu-prof span{display:none}}
+.cu-2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}@media(max-width:560px){.cu-2{grid-template-columns:1fr}}
+.cu-me{margin-top:12px;padding:10px 12px;border-radius:12px;background:#f1f5f9;font-size:13px;color:#334155}
+.cu-link{border:0;background:none;color:#1d4ed8;font:inherit;font-weight:600;text-decoration:underline;cursor:pointer;padding:0 2px}
+.cu-tgnote{margin:14px 0 4px;padding:14px 16px;border-radius:14px;background:#e0f2fe;border:1px solid #7dd3fc;color:#075985;font-size:14px;line-height:1.55;text-align:left}
+.cu-tgnote b{color:#0c4a6e}
