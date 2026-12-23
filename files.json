@@ -1,15 +1,15 @@
 {
- "version": "1.8.0",
+ "version": "1.8.1",
  "files": [
   {
    "p": "app.css",
-   "size": 101830,
-   "sha": "c198fb1600103a17169464bc4a49b4db3aac13fcc41e48edb6c35ac4415db971"
+   "size": 106115,
+   "sha": "ee2c30854cff9126d84b0c7c1d33f871ce02297b09cc64936dd8c74ee6a2881d"
   },
   {
    "p": "app.js",
-   "size": 323797,
-   "sha": "9a74646d9c33f3c1d224337dc2d9e771b307587ece13f509caa20654e80ece8b"
+   "size": 332514,
+   "sha": "b08c00628b53b255572199562d422999b0578eeb323265aa1b5ad4aedc974de0"
   },
   {
    "p": "docxgen.js",
@@ -49,7 +49,7 @@
   {
    "p": "version.js",
    "size": 30,
-   "sha": "99ae433f573faa0cf2d997e21fe3b5b2f74c0cfb5afad2a1d20209355b8b7301"
+   "sha": "64339fb00907996e126531eb5488f6ad0245c277c28d1f73fbc030d07e566ae5"
   }
  ]
 }

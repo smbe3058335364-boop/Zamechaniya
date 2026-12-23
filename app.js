@@ -511,7 +511,9 @@ const roleName = r => ROLES[r] || 'Ekspert';
 // Xodim qo'shish huquqi: admin yoki admin huquq bergan Rahbar/Boshqaruvchi (o'z ro'yxatida admin ko'rinmaydi)
 const STAFF_ROLES = ['bosh', 'expert', 'mutaxassis', 'xulosachi'];
 const canManageCust = () => !!S.user && (ROLE() === 'admin' || isMgr());          // tahrirlash, bloklash
-const canSeeCust = () => !!S.user && (canManageCust() || ROLE() === 'rais');        // ro'yxat va statistika
+// 1.8: buyurtmachilar kabineti faqat admin Tashkilot sozlamasida yoqsa ishlaydi; o'chiq bo'lsa dastur 1.7.26 kabi ishlaydi
+const custOn = () => settings().custMode === '1';
+const canSeeCust = () => !!S.user && custOn() && (canManageCust() || ROLE() === 'rais');        // ro'yxat va statistika
 const canAddStaff = () => !!S.user && ['hisobchi', 'boshqaruvchi'].includes(ROLE()) && !!(userById(S.user.id) || S.user).canAddUsers;
 const staffRoleOptions = (sel = 'expert') => STAFF_ROLES.map(k => `<option value="${k}" ${k === sel ? 'selected' : ''}>${ROLES[k]}</option>`).join('');
 const roleOptions = sel => Object.entries(ROLES).filter(([k]) => k !== 'admin' || sel === 'admin').map(([k, v]) => `<option value="${k}" ${k === (sel || 'expert') ? 'selected' : ''}>${v}</option>`).join('');
@@ -580,6 +582,7 @@ function closeSection() {
   else { const ov = $('#smov'); if (ov) ov.remove(); SM = null; stopMic(); render(); }
 }
 window.addEventListener('popstate', e => {
+  if (S.user && isCust()) { if (!(e.state && e.state.cu)) cuClose(true); return; }
   const st = e.state; if (!st || !S.token) return;
   if (['login', 'public'].includes(st.view)) return;
   const sameScreen = st.view === S.view && st.projectId === S.projectId && st.roundView === S.roundView && st.adminTab === S.adminTab;
@@ -597,7 +600,14 @@ function render() {
   if (S.user && ['report', 'staff', 'pays'].includes(S.view) && !canSeeFin()) S.view = 'projects';
   if (S.view === 'public') S.view = S.user ? 'projects' : 'login';   // parolsiz kirish olib tashlangan
   if (S.view === 'register' && !S.user) { root.innerHTML = viewRegister(); return; }
-  if (S.user && isCust() && S.view !== 'login') { root.innerHTML = viewCust(); try { updateCloud(); } catch (e) {} return; }
+  if (S.user && isCust() && S.view !== 'login') {
+    const m0 = $('.cu-modal'); const sy = m0 ? m0.scrollTop : 0;
+    const f0 = $('#cuNewForm'); const fv = f0 ? Object.fromEntries(new FormData(f0)) : null;
+    root.innerHTML = viewCust();
+    const m1 = $('.cu-modal'); if (m1 && sy) m1.scrollTop = sy;
+    const f1 = $('#cuNewForm'); if (f1 && fv) for (const [k, v] of Object.entries(fv)) if (f1.elements[k]) f1.elements[k].value = v;
+    try { updateCloud(); } catch (e) {} return;
+  }
   if (S.view === 'login') root.innerHTML = viewLogin();
   else if (S.view === 'projects') root.innerHTML = topBar() + viewProjects();
   else if (S.view === 'project') root.innerHTML = topBar() + viewProject();
@@ -687,7 +697,7 @@ async function sha256(s) {
 function handleUnauthorized() {
   // foydalanuvchi o'chirilgan yoki bloklangan
   disconnectLive(); S.token = null; S.user = null; IDB.del('kv', 'session');
-  S.view = 'login'; render();
+  S.view = 'login'; S.custInfo = undefined; render();
   setTimeout(() => { const e = $('#loginErr'); if (e) e.textContent = 'Sessiya tugadi yoki admin kirishingizni o‘chirgan. Qaytadan kiring.'; }, 50);
 }
 
@@ -797,13 +807,13 @@ function projectForm(p = {}) {
     <label class="fl">Obyekt nomi *</label><textarea class="inp" name="name" required style="min-height:70px" placeholder="Xorazm viloyati, Xiva tumani, … qurish loyihasi">${esc(p.name || '')}</textarea>
     <label class="fl">Qisqacha nomi (ro‘yxatda ko‘rinadi)</label><input class="inp" name="short" value="${esc(p.short || '')}" placeholder="Masalan: Xiva, mebel sexi">
     <div class="form-grid">
-      <div><label class="fl">Buyurtmachi (ro‘yxatdan o‘tganlar)</label><select class="inp" name="customerId"><option value="">— tanlanmagan —</option>${customers().map(u => `<option value="${esc(u.id)}" ${p.customerId === u.id ? 'selected' : ''}>${esc(String(u.custNo || '').padStart(2, '0'))} · ${esc(u.fullName)}</option>`).join('')}</select></div>
-      <div><label class="fl">Buyurtmachi (ro‘yxatda bo‘lmasa — qo‘lda)</label><input class="inp" name="customer" value="${esc(p.customer || '')}"></div>
+      ${custOn() ? `<div><label class="fl">Buyurtmachi (ro‘yxatdan o‘tganlar)</label><select class="inp" name="customerId"><option value="">— tanlanmagan —</option>${customers().map(u => `<option value="${esc(u.id)}" ${p.customerId === u.id ? 'selected' : ''}>${esc(String(u.custNo || '').padStart(2, '0'))} · ${esc(u.fullName)}</option>`).join('')}</select></div>
+      <div><label class="fl">Buyurtmachi (ro‘yxatda bo‘lmasa — qo‘lda)</label><input class="inp" name="customer" value="${esc(p.customer || '')}"></div>` : `<div><label class="fl">Buyurtmachi</label><input class="inp" name="customer" value="${esc(p.customer || '')}"></div>`}
       <div><label class="fl">Loyiha tashkiloti</label><input class="inp" name="designOrg" value="${esc(p.designOrg || '')}"></div>
       <div><label class="fl">Subloyiha tashkiloti</label><input class="inp" name="subOrg" value="${esc(p.subOrg || '----------')}"></div>
       <div><label class="fl">Ko‘rib chiqilgan bo‘limlar</label><input class="inp" name="reviewed" value="${esc(p.reviewed || 'Barcha hujjatlari')}"></div>
       <div><label class="fl">Xulosa holati</label><input class="inp" name="status" value="${esc(p.status || 'Lokal xulosa')}"></div>
-      <div><label class="fl">Hujjat (xulosa) №</label><input class="inp" name="number" value="${esc(p.number || '')}" placeholder="Bo‘sh qolsa: buyurtmachi tanlangan bo‘lsa avtomatik (001/01)"></div>
+      <div><label class="fl">Hujjat (xulosa) №</label><input class="inp" name="number" value="${esc(p.number || '')}"${custOn() ? ' placeholder="Bo‘sh qolsa: buyurtmachi tanlangan bo‘lsa avtomatik (001/01)"' : ''}></div>
       <div><label class="fl">Bosh ekspert</label><input class="inp" name="chiefExpert" value="${esc(p.chiefExpert ?? st.chiefExpert ?? '')}"></div>
       <div><label class="fl">Mutaxassis</label><input class="inp" name="specialist" value="${esc(p.specialist ?? st.specialist ?? '')}"></div>
       <div><label class="fl">Bog‘lanish uchun tel.</label><input class="inp" name="phone" value="${esc(p.phone ?? st.phone ?? '')}"></div>
@@ -817,6 +827,7 @@ function readProjectForm(f) {
   const fd = new FormData(f); const o = {};
   for (const k of ['name', 'short', 'customer', 'designOrg', 'subOrg', 'reviewed', 'status', 'number', 'chiefExpert', 'specialist', 'phone', 'customerId']) o[k] = String(fd.get(k) || '').trim();
   // ro'yxatdagi buyurtmachi tanlansa: nomi o'shandan, raqam bo'sh bo'lsa — avtomatik
+  if (!custOn() || !f.elements.customerId) delete o.customerId;
   if (o.customerId) { const c = userById(o.customerId); if (c) o.customer = c.fullName; if (!o.number) o.number = nextWorkNo(o.customerId); } else delete o.customerId;
   o.date = fd.get('date') ? new Date(fd.get('date') + 'T12:00:00').getTime() : Date.now();
   return o;
@@ -833,7 +844,7 @@ function openProjectModal(existing) {
       // chastlarga biriktirilgan (standart) ekspertlar shu ishga qotiriladi; ishning ekspertlari — ularning yig'indisi
       const asg = sections().map(sc => ({ sid: sc.id, c: secDefAt(sc.id, now).filter(x => userById(x)) })).filter(x => x.c.length);
       const experts = [...new Set(asg.flatMap(x => x.c))];
-      if (o.customerId) o.qabul = { at: now, by: S.user.id, byName: S.user.shortName };   // xodim qo'shgan ish — darhol qabul qilingan
+      if (o.customerId && custOn()) o.qabul = { at: now, by: S.user.id, byName: S.user.shortName };   // xodim qo'shgan ish — darhol qabul qilingan
       await saveDoc('project', id, { ...o, experts, currentRound: 1, ready: false, createdBy: S.user.id, createdByName: S.user.shortName, createdAt: now, updatedBy: S.user.id, updatedByName: S.user.shortName });
       await saveDoc('round', `${id}:r1`, { projectId: id, n: 1, comment: '', createdAt: now, closed: false });
       for (const x of asg) await saveDoc('secas', `sa:${id}:${x.sid}`, { projectId: id, sectionId: x.sid, cands: x.c, owner: null, none: {}, by: S.user.shortName, at: now });
@@ -877,11 +888,13 @@ function viewProject() {
           const me = mine ? !!(readyDoc(p.id, cur, S.user.id) || { data: {} }).data.ready : false;
           let h = '';
           if (mine && isCur) h += me ? `<button class="btn sm green" data-act="my-ready" title="Bosib bekor qilish">✓ Men tayyorman</button>` : (t => `<button class="btn sm ${t ? 'soft-dis' : ''}" data-act="my-ready" title="${t ? esc('Hali bajarilmagan chastlar: ' + mySecsTodo(p).map(s => s.data.name).join(', ')) : 'Siz o‘z qismingizni tugatdingizmi?'}">${t ? '🔒 ' : ''}Men tayyorman</button>`)(mySecsTodo(p).length);
-          if (canForceReady() && isCur) h += st.forced ? `<button class="btn sm green" data-act="force-ready" title="Bosh ekspert tasdig‘ini bekor qilish">★ Tasdiqlangan</button>` : (!st.all ? `<button class="btn sm" data-act="force-ready" title="Hamma ekspertni kutmasdan tayyor deb tasdiqlash">★ Tasdiqlash</button>` : '');
+          if (canForceReady() && isCur && custOn() && p.data.customerId && p.data.qabul) { const sn = (p.data.custSent || {})[cur]; h += sn ? `<button class="btn sm green" data-act="cust-send" title="${esc('Yuborilgan: ' + fmtDate(sn.at) + ' · ' + (sn.by || '') + ' — bosib bekor qilish')}">📤 Buyurtmachiga yuborilgan ✓</button>` : `<button class="btn sm primary" data-act="cust-send" title="Zamechaniyalarni buyurtmachiga ochish">📤 Buyurtmachiga yuborish</button>`; }
+          else if (canForceReady() && isCur) h += st.forced ? `<button class="btn sm green" data-act="force-ready" title="Bosh ekspert tasdig‘ini bekor qilish">★ Tasdiqlangan</button>` : (!st.all ? `<button class="btn sm" data-act="force-ready" title="Hamma ekspertni kutmasdan tayyor deb tasdiqlash">★ Tasdiqlash</button>` : '');
           return h;
         })()}
       </div>
     </div>
+    ${custOn() && p.data.customerId && p.data.qabul ? `<div class="small ${(p.data.custSent || {})[n] ? '' : 'muted'}" style="margin:4px 2px">${(p.data.custSent || {})[n] ? `📤 ${n}-zamechaniya buyurtmachiga yuborilgan: ${fmtDate(p.data.custSent[n].at)}${p.data.custSent[n].by ? ' · ' + esc(p.data.custSent[n].by) : ''}` : `🔒 ${n}-zamechaniya buyurtmachiga hali yuborilmagan — bosh ekspert «📤 Buyurtmachiga yuborish» ni bosadi`}</div>` : ''}
     <div class="readybar ${p.data.ready ? 'done' : ''}">
       ${p.data.ready ? `<b>✓ Zamechaniya tayyor</b><span class="small">${readyState(p).forced && !readyState(p).all ? 'Bosh ekspert tasdiqladi' : 'Hamma ekspert tayyor'} · parolsiz ham yuklab olish mumkin</span>` : `<b>Jarayonda</b><span class="small">${readyState(p).list.filter(x => x.on).length} / ${readyState(p).list.length} ekspert tayyor</span>`}
       <span class="grow"></span>${readyAvatars(p, 26)}
@@ -1216,9 +1229,16 @@ function viewAdmin() {
     <label class="fl">Manzil, telefon, STIR</label><textarea class="inp" name="address" style="min-height:60px">${esc(st.address || '')}</textarea>
     <label class="fl">Ekspertiza sayti (yuqoridagi 🌐 tugmasi shu manzilni ochadi)</label><input class="inp" name="extSite" value="${esc(st.extSite || DEFAULT_EXT_SITE)}" placeholder="https://...">
     <label class="fl">Guvohnoma</label><input class="inp" name="license" value="${esc(st.license || '')}">
-    <label class="fl">Buyurtmachilar bog‘lanishi uchun telefon (buyurtmachi kabinetida ko‘rinadi)</label><input class="inp" name="contactPhone" value="${esc(st.contactPhone || '')}" placeholder="+998 __ ___ __ __">
-    <label class="fl">Sayt manzili (buyurtmachilar havolasi: shu manzil + ?mijoz)</label><input class="inp" name="siteUrl" value="${esc(st.siteUrl || '')}" placeholder="${esc(SITE_URL)}">
-    <label class="fl">Telegram manzili (buyurtmachilar hujjat fayllarini shu yerga yuboradi)</label><input class="inp" name="telegram" value="${esc(st.telegram || '')}" placeholder="@tashkilot yoki https://t.me/...">
+    <div class="custmode ${st.custMode === '1' ? 'on' : ''}">
+      <label class="chkline big"><input type="hidden" name="custMode" value=""><input type="checkbox" name="custMode" value="1" ${st.custMode === '1' ? 'checked' : ''} onchange="this.closest('.custmode').classList.toggle('on',this.checked)"> <b>🏢 Buyurtmachilar kabineti (1.8 rejimi)</b></label>
+      <div class="small muted">O‘chiq bo‘lsa — dastur avvalgidek (1.7.26) ishlaydi, buyurtmachilar havolasi yopiq. Yoqilsa — buyurtmachilar o‘zi ro‘yxatdan o‘tib ish yuboradi, «🏢 Buyurtmachilar» sahifasi, arizalar, 001/01 raqamlash va «📤 Buyurtmachiga yuborish» tugmasi ishlaydi.</div>
+      <div class="custmode-f">
+        <label class="fl">Buyurtmachilar bog‘lanishi uchun telefon (buyurtmachi kabinetida ko‘rinadi)</label><input class="inp" name="contactPhone" value="${esc(st.contactPhone || '')}" placeholder="+998 __ ___ __ __">
+        <label class="fl">Telegram manzili (buyurtmachilar hujjat fayllarini shu yerga yuboradi)</label><input class="inp" name="telegram" value="${esc(st.telegram || '')}" placeholder="@tashkilot yoki https://t.me/...">
+        <label class="fl">Sayt manzili (buyurtmachilar havolasi: shu manzil + ?mijoz)</label><input class="inp" name="siteUrl" value="${esc(st.siteUrl || '')}" placeholder="${esc(siteBase())}">
+        <div class="small">Buyurtmachilar havolasi: <b>${esc(custPageUrl())}</b> <button type="button" class="btn sm" data-act="cl-link">📋 Nusxalash</button></div>
+      </div>
+    </div>
     <label class="chkline"><input type="hidden" name="expertsCreate" value=""><input type="checkbox" name="expertsCreate" value="1" ${st.expertsCreate === '1' ? 'checked' : ''}> Ekspertlar yangi ish qo‘sha oladi va ish nomi/manzilini tahrirlay oladi <small class="muted">(odatda o‘chiq — buni Rahbar va admin qiladi)</small></label>
     <div class="form-grid"><div><label class="fl">Bosh ekspert (standart)</label><input class="inp" name="chiefExpert" value="${esc(st.chiefExpert || '')}"></div>
     <div><label class="fl">Mutaxassis (standart)</label><input class="inp" name="specialist" value="${esc(st.specialist || '')}"></div>
@@ -2682,19 +2702,21 @@ document.addEventListener('click', async e => {
   else if (a === 'pub-dl') publicDownload(id);
   else if (a === 'go-register') { S.view = 'register'; render(); }
   else if (a === 'go-login') { S.view = 'login'; render(); }
-  else if (a === 'cu-new') { S.custNew = true; S.custSent = null; S.custPid = null; render(); window.scrollTo(0, 0); }
-  else if (a === 'cu-home') { S.custNew = false; S.custSent = null; S.custPid = null; render(); window.scrollTo(0, 0); }
-  else if (a === 'cu-open') { S.custNew = false; S.custSent = null; S.custPid = id; render(); window.scrollTo(0, 0); custMarkSeen(id); }
+  else if (a === 'cu-new') cuOpen({ custNew: true });
+  else if (a === 'cu-home') cuClose();
+  else if (a === 'cu-f') { S.custF = id; render(); }
+  else if (a === 'cu-open') { cuOpen({ custPid: id }); custMarkSeen(id); }
   else if (a === 'cu-copy') { copyText(el.dataset.code || ''); }
   else if (a === 'cu-word') { if (S.custPid) { S.projectId = S.custPid; makeWord(+el.dataset.n); custMarkSeen(S.custPid, +el.dataset.n, true); } }
-  else if (a === 'cu-resend') { custResend(+el.dataset.n); }
+  else if (a === 'cu-filessent') { custFilesSent(+el.dataset.n || 1); }
+  else if (a === 'cu-tg') { clip(el.dataset.code || ''); }
   else if (a === 'cu-xfile') { if (S.custPid) xfileDownload(S.custPid); }
   else if (a === 'ariza-ok') { arizaAccept(id); }
   else if (a === 'ariza-rad') { arizaReject(id); }
   else if (a === 'xf-get') { xfileDownload(S.projectId); }
   else if (a === 'xf-del') { const xf = xfileDoc(S.projectId); if (xf && await confirmBox('Xulosa fayli o‘chirilsinmi? Buyurtmachi endi ko‘rmaydi.', 'O‘chirish', true)) { await saveDoc('xfile', xf.id, xf.data, true); scheduleSync(100); render(); } }
   else if (a === 'work-folder') { workFolder(+el.dataset.n); }
-  else if (a === 'logout') {
+  else if (a === 'logout') { S.custInfo = undefined;
     if (S.outboxCount + S.imgOutCount) await syncAll();
     if (S.outboxCount + S.imgOutCount && !await confirmBox('Ba’zi o‘zgarishlar hali bulutga yuklanmagan. Ular shu kompyuterda saqlanib qoladi va keyingi kirishda yuklanadi. Chiqilsinmi?', 'Chiqish')) return;
     rpc('zam_logout', { p_token: S.token }).catch(() => {}); disconnectLive(); S.token = null; S.user = null; await IDB.del('kv', 'session'); S.view = 'login'; render();
@@ -2839,6 +2861,16 @@ document.addEventListener('click', async e => {
     await saveDoc('project', p.id, { ...p.data, forcedReady: on, forcedBy: on ? S.user.shortName : null, updatedBy: S.user.id, updatedByName: S.user.shortName });
     await reconcileReady(getDoc(p.id)); render();
   }
+  else if (a === 'cust-send') {
+    const p = getDoc(S.projectId); if (!p || !canForceReady()) return; const n = p.data.currentRound || 1;
+    const cs = { ...(p.data.custSent || {}) }; const on = !cs[n];
+    const cnt = itemsOf(p.id, n).length;
+    if (on && !await confirmBox(`${n}-zamechaniya (${cnt} ta) buyurtmachiga yuborilsinmi? Shundan keyin buyurtmachi ularni kabinetida ko‘radi va Word yuklab oladi.`, '📤 Yuborish')) return;
+    if (!on && !await confirmBox('Buyurtmachiga yuborish bekor qilinsinmi? Buyurtmachi bu zamechaniyalarni boshqa ko‘rmaydi.', 'Bekor qilish', true)) return;
+    if (on) cs[n] = { at: Date.now(), by: S.user.shortName }; else delete cs[n];
+    await saveDoc('project', p.id, { ...p.data, custSent: cs, forcedReady: on ? true : false, forcedBy: on ? S.user.shortName : null, updatedBy: S.user.id, updatedByName: S.user.shortName });
+    await reconcileReady(getDoc(p.id)); scheduleSync(100); render(); toast(on ? '📤 Buyurtmachiga yuborildi' : 'Bekor qilindi');
+  }
   else if (a === 'toggle-ready') { const p = getDoc(S.projectId); if (p.data.ready && S.user.role !== 'admin') return toast('Faqat admin o‘zgartira oladi'); await saveDoc('project', p.id, { ...p.data, ready: !p.data.ready, readyAt: p.data.ready ? null : Date.now(), updatedBy: S.user.id, updatedByName: S.user.shortName }); render(); }
   else if (a === 'word') makeWord(+el.dataset.n);
   else if (a === 'word-any') { const p = getDoc(S.projectId); if (p && !p.data.ready && !canRemark() && !isWriter()) return toast('Word hamma ekspert tayyor bo‘lgandan keyin ochiladi'); makeWord(+el.dataset.n); }
@@ -2977,6 +3009,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.ctrlKey && e.target.id === 'newText') { e.preventDefault(); addItem(); }
   if (e.key === 'Escape') {
     const lb = $('.lightbox'); if (lb) { lb.remove(); return; }
+    if (S.user && isCust() && !document.querySelector('.ov')) { cuClose(); return; }
     const ov = document.querySelectorAll('.ov'); if (ov.length) { const top = ov[ov.length - 1]; const no = top.querySelector('[data-a=no],[data-a=close]'); if (no) no.click(); else top.remove(); return; }
     if (S.view === 'staff') { if (dockStaff()) go({ view: 'projects', projectId: null }); else go({ view: 'report' }); }
     else if (['report', 'pays', 'lines'].includes(S.view)) go({ view: 'projects', projectId: null });
@@ -3117,10 +3150,21 @@ const tgUrl = () => {
   else if (!/^https?:\/\//i.test(t)) t = 'https://' + t.replace(/^\/+/, '');
   return t;
 };
+// Telegram havolasi: xabar matni oldindan yozilgan holda ochiladi (t.me/<nom>?text=…); buyurtmachi faqat fayllarni biriktirib «Yuborish» ni bosadi
+function tgLink(text) {
+  const t = tgUrl(); if (!t || !text) return t;
+  if (!/^https?:\/\/(www\.)?(t|telegram)\.me\/[A-Za-z0-9_]+\/?$/i.test(t)) return t;
+  return t.replace(/\/$/, '') + '?text=' + encodeURIComponent(text);
+}
+function tgText(p, n) {
+  const d = p.data; const no = d.number ? `Hujjat № ${d.number}` : `Ariza kodi: ${d.code || ''}`;
+  return `${no}${d.number && d.code ? ` (ariza ${d.code})` : ''}\n${n > 1 ? `${n}-bosqich: tuzatilgan hujjatlar` : 'Ekspertizaga hujjatlar'}\nObyekt: ${d.short || d.name || ''}\nBuyurtmachi: ${S.user ? S.user.fullName : ''}`;
+}
 const custCode = () => 'A-' + Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, '7');
 const cresDoc = (pid, n) => getDoc(`cres:${pid}:${n}`);
 const xfileDoc = pid => getDoc(`xf:${pid}`);
-const released = (p, r) => { const cur = p.data.currentRound || 1; return r < cur || (r === cur && !!p.data.ready); };
+// buyurtmachi zamechaniyani bosh ekspert «📤 Buyurtmachiga yuborish» ni bosgandan keyin ko'radi
+const released = (p, r) => { const cur = p.data.currentRound || 1; return r < cur || (r === cur && (p.data.customerId && custOn() ? !!(p.data.custSent || {})[r] : !!p.data.ready)); };
 // Ish raqami: 001/01 — «/» dan oldin ishning umumiy tartib raqami, keyin buyurtmachining tartib raqami
 function nextWorkNo(customerId) {
   let mx = 0;
@@ -3140,7 +3184,8 @@ function custSteps(p) {
   L.push({ st: 'done', t: 'Ariza yuborildi', sub: `${cuDate(p.data.createdAt)}${p.data.code ? ' · Ariza kodi: ' + p.data.code : ''}` });
   if (p.data.rad) { L.push({ st: 'cur', bad: true, t: 'Ariza rad etildi', sub: `${cuDate(p.data.rad.at)}${p.data.rad.reason ? ' · ' + p.data.rad.reason : ''}` }); return L; }
   if (!p.data.qabul) {
-    L.push({ st: 'cur', t: 'Ariza ko‘rib chiqilmoqda', sub: 'Hujjat fayllarini Telegram orqali yuboring va xabarga ariza kodini yozing.', act: 'tg' });
+    if (!p.data.filesSent) L.push({ st: 'cur', warn: true, t: 'Hujjat fayllarini yuboring', sub: 'Telegram’da xabar tayyor turadi — fayllarni biriktirib «Yuborish» ni bosing, so‘ng shu yerga qaytib «Yubordim» ni bosing.', act: 'tg' });
+    else { L.push({ st: 'done', t: 'Hujjatlar yuborildi', sub: cuDate(p.data.filesSent) }); L.push({ st: 'cur', t: 'Ariza ko‘rib chiqilmoqda', sub: 'Tashkilot hujjatlarni tekshirib, ishga raqam beradi' }); }
     L.push({ st: 'next', t: 'Qabul qilish', sub: 'Ishga hujjat raqami beriladi' });
     L.push({ st: 'next', t: 'Ekspertiza', sub: 'Ekspertlar loyiha qismlarini ko‘rib chiqadi' });
     L.push({ st: 'next', t: 'Xulosa', sub: 'Xulosani shu yerdan yuklab olasiz' });
@@ -3177,7 +3222,7 @@ async function custMarkSeen(pid, onlyN, dl) {
   if (any) scheduleSync(300);
 }
 function seenChip(p) {
-  if (!p.data.customerId || !canManageCust()) return '';
+  if (!custOn() || !p.data.customerId || !canManageCust()) return '';
   for (let r = p.data.currentRound || 1; r >= 1; r--) { const c = getDoc(`cseen:${p.id}:${r}`); if (c) return `<span class="seenchip" title="Buyurtmachi ${r}-zamechaniyani ${c.data.dlAt ? 'yuklab oldi: ' + fmtDate(c.data.dlAt) : 'ko‘rdi: ' + fmtDate(c.data.seenAt)}">${c.data.dlAt ? '⬇' : '👁'}${r}</span>`; }
   return '';
 }
@@ -3194,27 +3239,46 @@ const cuIco = {
   up: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></svg>',
   tg: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.3l-3.2 15.1c-.2 1-.9 1.3-1.8.8l-4.9-3.6-2.4 2.3c-.3.3-.5.5-1 .5l.3-5 9.1-8.2c.4-.4-.1-.6-.6-.2L6.2 13 1.4 11.5c-1-.3-1-1 .2-1.5L20.5 2.8c.9-.3 1.6.2 1.4 1.5z"/></svg>',
 };
+function cuCat(p) { const s = custState(p); return s.cls === 'warn' ? 'act' : s.cls === 'ok' ? 'done' : s.cls === 'bad' ? 'rad' : 'work'; }
 function viewCust() {
   const st = settings();
-  const head = `<header class="cu-top"><div class="cu-brand"><img src="icon.png" alt=""><div><b>${esc(st.company || 'Ekspertiza')}</b><span>Buyurtmachi kabineti</span></div></div>
-    <div class="cu-right">${contactHtml()}<button class="cu-out" data-act="logout">Chiqish</button></div></header>`;
-  if (S.custNew) return head + viewCustNew();
-  const sent = S.custSent && getDoc(S.custSent); if (sent) return head + viewCustSent(sent);
-  const p = S.custPid && getDoc(S.custPid); if (p) return head + viewCustWork(p);
   const my = docs('project').sort((a, b) => (b.data.createdAt || 0) - (a.data.createdAt || 0));
-  return head + `<main class="cu">
+  const open = !!(S.custNew || S.custSent || S.custPid);
+  const head = `<header class="cu-top"><div class="cu-brand"><img src="icon.png" alt=""><div><b>${esc(st.company || 'Ekspertiza')}</b><span>Buyurtmachi kabineti</span></div></div>
+    <div class="cu-right"><button class="cu-mine ${open ? '' : 'on'}" data-act="cu-home" title="Ishlar ro‘yxati (Esc)">📋 <span>Mening ishlarim</span> <b>${my.length}</b></button>${contactHtml()}<button class="cu-out" data-act="logout">Chiqish</button></div></header>`;
+  const cnt = { all: my.length, act: 0, work: 0, done: 0, rad: 0 }; my.forEach(p => cnt[cuCat(p)]++);
+  const f = cnt[S.custF] ? S.custF : 'all';
+  const list = f === 'all' ? my : my.filter(p => cuCat(p) === f);
+  const tab = (k, t) => (k === 'all' || cnt[k]) ? `<button class="cu-tab ${f === k ? 'on' : ''} ${k}" data-act="cu-f" data-id="${k}">${t} <b>${cnt[k]}</b></button>` : '';
+  let modalHtml = '';
+  if (S.custNew) modalHtml = viewCustNew();
+  else { const sent = S.custSent && getDoc(S.custSent); if (sent) modalHtml = viewCustSent(sent); else { const p = S.custPid && getDoc(S.custPid); if (p) modalHtml = viewCustWork(p); } }
+  return head + `<main class="cu cu-list">
     <div class="cu-hello"><h1>Mening ishlarim</h1><span>${esc(S.user.fullName || '')}</span></div>
     <button class="cu-btn big" data-act="cu-new">＋ Yangi ish yuborish</button>
-    ${my.length ? my.map(p => { const s = custState(p); return `<button class="cu-card" data-act="cu-open" data-id="${esc(p.id)}">
-      <span class="cu-chip ${s.cls}">${esc(s.label)}</span>
-      <b>${esc(p.data.name || '')}</b>
-      <span class="cu-meta">${p.data.number ? '№ ' + esc(p.data.number) + ' · ' : ''}${p.data.code ? 'Ariza ' + esc(p.data.code) + ' · ' : ''}${esc(cuDay(p.data.createdAt))}</span></button>`; }).join('')
+    ${my.length ? `<div class="cu-tabs">${tab('all', 'Hammasi')}${tab('act', '⚠️ Sizdan kutilmoqda')}${tab('work', 'Jarayonda')}${tab('done', '✅ Tayyor')}${tab('rad', 'Rad etilgan')}</div>
+    <div class="cu-rows">${list.map(p => { const s = custState(p); return `<button class="cu-r ${S.custPid === p.id ? 'sel' : ''}" data-act="cu-open" data-id="${esc(p.id)}">
+      <span class="cu-no ${p.data.number ? '' : 'ar'}" title="${p.data.number ? 'Hujjat raqami' : 'Ariza kodi (raqam hali berilmagan)'}">${p.data.number ? esc(p.data.number) : esc(p.data.code || '—')}</span>
+      <span class="cu-rn"><b>${esc(p.data.short || p.data.name || '')}</b><small>${p.data.short && p.data.name ? esc(p.data.name) + ' · ' : ''}${esc(cuDay(p.data.createdAt))}</small></span>
+      <span class="cu-chip ${s.cls}">${esc(s.label)}</span><span class="cu-go">›</span></button>`; }).join('')}</div>`
       : '<div class="cu-empty">Hali ish yubormagansiz. «Yangi ish yuborish» tugmasini bosing.</div>'}
-  </main>`;
+  </main>${modalHtml ? `<div class="cu-ov"><div class="cu-modal" role="dialog" aria-modal="true"><button class="cu-x" data-act="cu-home" title="Yopish (Esc)" aria-label="Yopish">✕</button>${modalHtml}</div></div>` : ''}`;
+}
+document.addEventListener('click', e => { if (e.target.classList && e.target.classList.contains('cu-ov')) cuClose(); });
+// buyurtmachi oynasi: ochish/yopish — Esc va sichqonchaning «orqaga» tugmasi ham yopadi
+function cuOpen(st) {
+  const was = !!(S.custNew || S.custSent || S.custPid);
+  Object.assign(S, { custNew: false, custSent: null, custPid: null }, st);
+  try { was ? history.replaceState({ cu: 1 }, '') : history.pushState({ cu: 1 }, ''); } catch (e) {}
+  render(); const m = $('.cu-modal'); if (m) m.scrollTop = 0;
+}
+function cuClose(fromHistory) {
+  if (!(S.custNew || S.custSent || S.custPid)) return;
+  if (!fromHistory && history.state && history.state.cu) { history.back(); return; }
+  S.custNew = false; S.custSent = null; S.custPid = null; render();
 }
 function viewCustNew() {
   return `<main class="cu">
-    <button class="cu-back" data-act="cu-home">‹ Mening ishlarim</button>
     <h1 class="cu-h1">Yangi ish</h1>
     <form id="cuNewForm" class="cu-box">
       <label class="fl">Obyekt nomi *</label><textarea class="inp" name="name" required style="min-height:84px" placeholder="Viloyat, tuman, manzil … qurilishi loyihasi"></textarea>
@@ -3225,12 +3289,12 @@ function viewCustNew() {
       <button class="cu-btn">${cuIco.tg} Yuborish</button>
     </form></main>`;
 }
-function tgSteps(code) {
-  const tg = tgUrl();
-  return `<ol class="cu-ol"><li>Telegram’ni oching (pastdagi tugma)</li><li>Hujjat fayllarini yuboring</li><li>Xabarga ariza kodini yozing: <b>${esc(code)}</b></li></ol>
+function tgSteps(p, n = 1) {
+  const tg = tgLink(tgText(p, n)); const done = n > 1 ? !!cresDoc(p.id, n) : !!p.data.filesSent;
+  return `<ol class="cu-ol"><li>«Telegram’ni ochish» ni bosing — xabar matni (hujjat raqami) o‘zi yozilgan bo‘ladi</li><li>Hujjat fayllarini biriktiring va <b>Yuborish</b> ni bosing</li><li>Shu yerga qaytib, <b>«✅ Hujjatlarni yubordim»</b> ni bosing</li></ol>
     <div class="cu-row">
-      ${tg ? `<a class="cu-btn tg" href="${esc(tg)}" target="_blank" rel="noopener">${cuIco.tg} Telegram’ni ochish</a>` : '<div class="cu-warn">Telegram manzili hali kiritilmagan — tashkilot bilan bog‘laning.</div>'}
-      <button class="cu-btn light" data-act="cu-copy" data-code="${esc(code)}">📋 Kodni nusxalash</button>
+      ${tg ? `<a class="cu-btn tg" href="${esc(tg)}" target="_blank" rel="noopener" data-act="cu-tg" data-code="${esc(p.data.number || p.data.code || '')}">${cuIco.tg} Telegram’ni ochish</a>` : '<div class="cu-warn">Telegram manzili hali kiritilmagan — tashkilot bilan bog‘laning.</div>'}
+      ${done ? '<div class="cu-done">✅ Yuborildi deb belgilangan</div>' : `<button class="cu-btn ok" data-act="cu-filessent" data-n="${n}">✅ Hujjatlarni yubordim</button>`}
     </div>`;
 }
 function viewCustSent(p) {
@@ -3239,11 +3303,11 @@ function viewCustSent(p) {
       <div class="cu-okic">${cuIco.check}</div>
       <h1 class="cu-h1">Ariza yuborildi</h1>
       <div class="cu-code">Ariza kodingiz: <b>${esc(p.data.code || '')}</b></div>
-      <p class="cu-note">Endi hujjat fayllarini Telegram orqali yuboring:</p>
-      ${tgSteps(p.data.code || '')}
+      <p class="cu-note">Telegram ochildi — hujjat fayllarini o‘sha yerga yuboring:</p>
+      ${tgSteps(p)}
     </div>
     <button class="cu-btn light" data-act="cu-open" data-id="${esc(p.id)}">Ish tartibini ko‘rish ›</button>
-    <button class="cu-back" data-act="cu-home">‹ Mening ishlarim</button>
+    <button class="cu-back" data-act="cu-home">‹ Ishlar ro‘yxatiga qaytish</button>
   </main>`;
 }
 function viewCustWork(p) {
@@ -3253,17 +3317,15 @@ function viewCustWork(p) {
     const dot = x.st === 'done' ? `<span class="cu-dot ${x.ok ? 'ok' : ''}">${cuIco.check}</span>` : x.st === 'cur' ? `<span class="cu-dot cur ${x.bad ? 'bad' : ''}"><i></i></span>` : '<span class="cu-dot next"></span>';
     const line = last ? '' : `<span class="cu-line ${x.st === 'done' ? 'done' : ''}"></span>`;
     let act = '';
-    if (x.act === 'tg' && x.st === 'cur') act = `<div class="cu-act">${tgSteps(p.data.code || '')}</div>`;
+    if (x.act === 'tg' && x.st === 'cur') act = `<div class="cu-act">${tgSteps(p)}</div>`;
     if (x.act === 'word') act += `<button class="cu-btn" data-act="cu-word" data-n="${x.n}">${cuIco.down} ${x.n}-zamechaniyani yuklab olish (Word)</button>`;
-    if (x.resend) act += `<div class="cu-up"><b>Tuzatilgan hujjatlarni yuboring</b><span>Zamechaniyalarni tuzatib, fayllarni Telegram orqali yuboring. Tugmani bosganingizda Telegram ochiladi va ariza kodi nusxalanadi.</span>
-      <button class="cu-btn ok" data-act="cu-resend" data-n="${x.resend}">${cuIco.tg} Tuzatilgan hujjatlarni yuborish</button></div>`;
+    if (x.resend) act += `<div class="cu-up"><b>Tuzatilgan hujjatlarni yuboring</b><span>Zamechaniyalarni tuzatib, fayllarni Telegram orqali yuboring.</span>${tgSteps(p, x.resend)}</div>`;
     if (x.act === 'xfile') act += `<button class="cu-btn ok" data-act="cu-xfile">${cuIco.down} Xulosani yuklab olish</button>`;
     return `<div class="cu-step ${x.st} ${x.warn ? 'warn' : ''}"><div class="cu-rail">${dot}${line}</div>
       <div class="cu-body"><b>${esc(x.t)}</b>${x.sub ? `<span>${esc(x.sub)}</span>` : ''}${act}</div></div>`;
   };
   const s = custState(p);
   return `<main class="cu">
-    <button class="cu-back" data-act="cu-home">‹ Mening ishlarim</button>
     <section class="cu-box">
       <span class="cu-chip ${s.cls}">${esc(s.label)}</span>
       <h1 class="cu-h1">${esc(p.data.name || '')}</h1>
@@ -3275,9 +3337,24 @@ function viewCustWork(p) {
     <p class="cu-foot">Holat har bir o‘zgarishda shu yerda yangilanadi</p>
   </main>`;
 }
+// kirish sahifasi: kabinet ochiqmi va tashkilot nomi serverdan olinadi (kirishdan oldin)
+function loadCustInfo() {
+  if (S.custInfoLoading) return; S.custInfoLoading = true;
+  rpc('zam_cust_info', {}, 15000).then(r => { S.custInfo = r || { open: false }; }).catch(() => { S.custInfo = S.custInfo || null; })
+    .finally(() => { S.custInfoLoading = false; if (!S.user) render(); });
+}
+const custOrgName = () => (S.custInfo && S.custInfo.company) || settings().company || '«SMART BUILDING ENGINEERS» MChJ';
 function viewCustLogin() {
+  if (S.custInfo === undefined && !cfgMissing()) loadCustInfo();
+  if (S.custInfo && S.custInfo.open === false) return `<div class="login-wrap"><div class="login">
+    <img class="logo" src="icon.png" alt="">
+    <div class="cu-org"><b>${esc(custOrgName())}</b><span>Ekspertiza tashkiloti</span></div>
+    <h1>Buyurtmachi kabineti</h1>
+    <div class="cu-closed">Buyurtmachilar kabineti hozircha yopiq.<br>Savollar bo‘yicha tashkilot bilan bog‘laning${S.custInfo.phone ? `: <a href="tel:${esc(String(S.custInfo.phone).replace(/[^\d+]/g, ''))}">${esc(S.custInfo.phone)}</a>` : '.'}</div>
+  </div></div>`;
   return `<div class="login-wrap"><div class="login">
     <img class="logo" src="icon.png" alt=""><div class="ver">v${esc(window.ZAM_VERSION || '')}</div>
+    <div class="cu-org"><b>${esc(custOrgName())}</b><span>Ekspertiza tashkiloti</span></div>
     <h1>Buyurtmachi kabineti</h1>
     <div class="muted small">Ishlaringiz holatini kuzating, zamechaniya va xulosani yuklab oling</div>
     <form id="custLoginForm">
@@ -3301,6 +3378,7 @@ async function custLogin(f) {
 function viewRegister() {
   return `<div class="login-wrap"><div class="login">
     <img class="logo" src="icon.png" alt="">
+    <div class="cu-org"><b>${esc(custOrgName())}</b><span>Ekspertiza tashkiloti</span></div>
     <h1>Ro‘yxatdan o‘tish</h1>
     <div class="muted small">Buyurtmachilar uchun. Login va parolni o‘zingiz tanlang — keyingi safar shu bilan kirasiz.</div>
     <form id="regForm">
@@ -3330,24 +3408,23 @@ async function doRegister(f) {
 }
 async function custNewSubmit(form) {
   const fd = new FormData(form); const name = String(fd.get('name') || '').trim(); if (!name) return;
-  const tg = tgUrl(); const code = custCode();
-  // Telegram'ni darhol ochamiz (keyin ochilsa brauzer to'sib qo'yadi) va kodni nusxalaymiz
+  const code = custCode(); const id = nid('p'); const now = Date.now();
+  const data = { name, short: String(fd.get('short') || '').trim(), designOrg: String(fd.get('designOrg') || '').trim(), phone: String(fd.get('phone') || '').trim(),
+    customer: S.user.fullName, customerId: S.user.id, code, experts: [], currentRound: 1, ready: false, createdAt: now, createdBy: S.user.id, createdByName: S.user.shortName };
+  // Telegram'ni darhol ochamiz (keyin ochilsa brauzer to'sib qo'yadi) — xabar matni tayyor holda
+  const tg = tgLink(tgText({ data }, 1));
   if (tg) { try { window.open(tg, '_blank', 'noopener'); } catch (e) {} }
   clip(code);
-  const id = nid('p'); const now = Date.now();
-  await saveDoc('project', id, { name, short: String(fd.get('short') || '').trim(), designOrg: String(fd.get('designOrg') || '').trim(), phone: String(fd.get('phone') || '').trim(),
-    customer: S.user.fullName, customerId: S.user.id, code, experts: [], currentRound: 1, ready: false, createdAt: now, createdBy: S.user.id, createdByName: S.user.shortName });
+  await saveDoc('project', id, data);
   scheduleSync(100);
-  S.custNew = false; S.custSent = id; render(); window.scrollTo(0, 0);
+  cuOpen({ custSent: id });
 }
-async function custResend(n) {
-  const p = getDoc(S.custPid); if (!p) return;
-  const tg = tgUrl();
-  if (tg) { try { window.open(tg, '_blank', 'noopener'); } catch (e) {} }
-  clip(p.data.code || p.data.number || '');
-  await saveDoc('cres', `cres:${p.id}:${n}`, { projectId: p.id, n, at: Date.now(), userId: S.user.id });
-  scheduleSync(100); render();
-  toast(`📨 Fayllarni Telegram’ga yuboring. Xabarga kodni yozing: ${p.data.code || p.data.number || ''}`, 8000);
+// buyurtmachi Telegram'da fayllarni yuborib qaytgach «Yubordim» ni bosadi
+async function custFilesSent(n) {
+  const p = getDoc(S.custPid || S.custSent); if (!p) return;
+  if (n > 1) await saveDoc('cres', `cres:${p.id}:${n}`, { projectId: p.id, n, at: Date.now(), userId: S.user.id });
+  else if (!p.data.qabul) await saveDoc('project', p.id, { ...p.data, filesSent: Date.now() });
+  scheduleSync(100); render(); toast('✅ Rahmat! Tashkilotga yuborildi deb belgilandi', 5000);
 }
 async function xfileDownload(pid) {
   const xf = xfileDoc(pid); if (!xf) return;
@@ -3425,12 +3502,13 @@ function custEdit(id) {
 }
 // ---- xodimlar tomoni ----
 function arizaBanner() {
-  if (!(ROLE() === 'admin' || isMgr())) return '';
+  if (!custOn() || !(ROLE() === 'admin' || isMgr())) return '';
   const L = allProjects().filter(p => isAriza(p) && !p.data.rad).sort((a, b) => (a.data.createdAt || 0) - (b.data.createdAt || 0));
   if (!L.length) return '';
   return `<div class="card ariza-card"><h2>📥 Buyurtmachilardan yangi arizalar (${L.length})</h2>
     ${L.map(p => `<div class="ariza-row"><div class="grow"><b>${esc(p.data.name || '')}</b>
-      <div class="small muted">Ariza <b>${esc(p.data.code || '')}</b> · ${esc(p.data.customer || '')} · ${esc(p.data.phone || '')} · ${esc(cuDate(p.data.createdAt))}</div></div>
+      <div class="small muted">Ariza <b>${esc(p.data.code || '')}</b> · ${esc(p.data.customer || '')} · ${esc(p.data.phone || '')} · ${esc(cuDate(p.data.createdAt))}</div>
+      <div class="small">${p.data.filesSent ? `📎 Buyurtmachi hujjatlarni Telegram’ga yubordi: ${esc(cuDate(p.data.filesSent))}` : '⏳ Hujjat fayllari hali yuborilmagan'}</div></div>
       <button class="btn sm primary" data-act="ariza-ok" data-id="${esc(p.id)}">✅ Qabul qilish</button>
       <button class="btn sm" data-act="ariza-rad" data-id="${esc(p.id)}">Rad etish</button></div>`).join('')}
     <div class="small muted" style="margin-top:6px">Hujjat fayllari Telegram orqali keladi — ariza kodi bo‘yicha toping.</div></div>`;
@@ -3472,7 +3550,7 @@ function arizaReject(pid) {
   ov.onclick = async e => { const a = e.target.closest('[data-a]'); if (!a) return; if (a.dataset.a === 'ok') { await saveDoc('project', pid, { ...p.data, rad: { at: Date.now(), by: S.user.id, reason: ov.querySelector('#radWhy').value.trim() } }); scheduleSync(200); render(); } ov.remove(); };
 }
 function custInfoHtml(p) {
-  if (!p.data.customerId) return '';
+  if (!custOn() || !p.data.customerId) return '';
   const u = userById(p.data.customerId); const cur = p.data.currentRound || 1; const mgr = ROLE() === 'admin' || isMgr();
   const res = []; for (let r = 2; r <= cur + 1; r++) { const c = cresDoc(p.id, r); if (c) res.push(`📨 ${r}-bosqich: buyurtmachi tuzatilgan hujjatlarni yubordi (${cuDate(c.data.at)}) — Telegram’dan oling`); }
   const xf = xfileDoc(p.id);
