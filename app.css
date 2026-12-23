@@ -1509,7 +1509,7 @@ html.dark .cl-no{background:#2b3150;color:#c7cdfa}
 body:has(.cu-ov){overflow:hidden}
 @media(max-width:560px){.cu-ov{padding:0;align-items:flex-end}.cu-modal{max-height:92vh;border-radius:20px 20px 0 0}}
 @keyframes cuf{from{opacity:0}to{opacity:1}}@keyframes cup{from{transform:translateY(14px);opacity:.6}to{transform:none;opacity:1}}
-:root{--zamver:"1.8.3"}
+:root{--zamver:"1.8.4"}
 .cu-done{padding:12px;border-radius:12px;background:#dcfce7;color:#166534;font-weight:600;text-align:center}
 .cu-org{display:flex;flex-direction:column;align-items:center;gap:2px;margin:8px 0 4px;text-align:center}
 .cu-org b{font-size:16px;letter-spacing:.02em;color:var(--text,#0f172a)}.cu-org span{font-size:12px;color:var(--mute,#64748b);text-transform:uppercase;letter-spacing:.08em}
