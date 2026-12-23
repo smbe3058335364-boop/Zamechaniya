@@ -225,10 +225,18 @@ async function doSync() {
       const batch = out.slice(i, i + 100);
       const r = await trpc('zam_push', { p_docs: batch }, 60000);
       for (const res of r.results) {
+        if (!res.accepted && (res.reason === 'admin' || res.reason === 'sign') && !isCust()) (S.refused = S.refused || new Set()).add(res.id);
         const sent = batch.find(b => b.id === res.id);
         const now = await IDB.get('outbox', res.id);
         if (now && sent && now.updatedAt === sent.updatedAt && (res.accepted || res.reason === 'older' || res.reason === 'kind' || res.reason === 'admin' || res.reason === 'sign')) await IDB.del('outbox', res.id);
       }
+    }
+    // server qabul qilmagan o'zgarish ekranda qolib ketmasin: serverdagi holat to'liq qayta olinadi (daqiqada ko'pi bilan bir marta)
+    if (S.refused && S.refused.size && Date.now() - (S.refusedAt || 0) > 60000) {
+      S.refusedAt = Date.now(); S.lastRev = 0; await IDB.put('kv', 'lastRev', 0);
+      const wait = new Set((await IDB.all('outbox')).map(d => d.id));
+      for (const id of S.refused) if (!wait.has(id)) { S.docs.delete(id); await IDB.del('docs', id); }
+      S.docs.v = (S.docs.v || 0) + 1; S.refused.clear();
     }
     // 3) yangilarini olish
     let more = true; let changed = false; const fresh = []; const freshMemos = []; let freshLines = 0; const startRev = S.lastRev; const pushedSomething = out.length > 0;
@@ -522,6 +530,14 @@ const canRemark = (r = ROLE()) => ['admin', 'bosh', 'expert', 'mutaxassis'].incl
 const canForceReady = (r = ROLE()) => ['admin', 'bosh'].includes(r);                     // yakuniy "Tayyor"
 const isWriter = (r = ROLE()) => r === 'xulosachi';
 const canNewRound = (r = ROLE()) => r === 'admin' || r === 'bosh' || r === 'hisobchi' || r === 'boshqaruvchi';
+// zamechaniyani (✓/✗) faqat uni bergan ekspert tekshiradi; admin — hammasini. Muallif ishdan ketgan/bloklangan bo'lsa — bosh ekspert
+function canMark(it) {
+  if (!S.user || !it) return false; const r = ROLE();
+  if (r === 'admin') return true; if (!canRemark(r)) return false;
+  if (it.data.authorId === S.user.id) return true;
+  const au = userById(it.data.authorId); return r === 'bosh' && (!au || au.active === false);
+}
+const markTip = (it, t) => canMark(it) ? t : `Faqat zamechaniya muallifi tekshiradi: ${it.data.authorName || ''}`;
 const isMgr = (r = ROLE()) => r === 'hisobchi' || r === 'boshqaruvchi';   // Rahbar va Boshqaruvchi — teng huquqli
 const canEditFin = (r = ROLE()) => r === 'admin' || isMgr(r);                     // pul taqsimlaydi
 const canSeeFin = (r = ROLE()) => r === 'admin' || r === 'rais' || isMgr(r);              // moliyani ko'radi
@@ -807,7 +823,7 @@ function projectForm(p = {}) {
     <label class="fl">Obyekt nomi *</label><textarea class="inp" name="name" required style="min-height:70px" placeholder="Xorazm viloyati, Xiva tumani, … qurish loyihasi">${esc(p.name || '')}</textarea>
     <label class="fl">Qisqacha nomi (ro‘yxatda ko‘rinadi)</label><input class="inp" name="short" value="${esc(p.short || '')}" placeholder="Masalan: Xiva, mebel sexi">
     <div class="form-grid">
-      ${custOn() ? `<div><label class="fl">Buyurtmachi (ro‘yxatdan o‘tganlar)</label><select class="inp" name="customerId"><option value="">— tanlanmagan —</option>${customers().map(u => `<option value="${esc(u.id)}" ${p.customerId === u.id ? 'selected' : ''}>${esc(String(u.custNo || '').padStart(2, '0'))} · ${esc(u.fullName)}</option>`).join('')}</select></div>
+      ${custOn() ? `<div><label class="fl">Buyurtmachi (ro‘yxatdan o‘tganlar)</label><select class="inp" name="customerId"><option value="">— tanlanmagan —</option>${S.users.filter(u => u.role === 'buyurtmachi' && (u.active !== false || u.id === p.customerId)).sort((a, b) => (a.custNo || 1e9) - (b.custNo || 1e9)).map(u => `<option value="${esc(u.id)}" ${p.customerId === u.id ? 'selected' : ''}>${esc(String(u.custNo || '').padStart(2, '0'))} · ${esc(u.fullName)}</option>`).join('')}</select></div>
       <div><label class="fl">Buyurtmachi (ro‘yxatda bo‘lmasa — qo‘lda)</label><input class="inp" name="customer" value="${esc(p.customer || '')}"></div>` : `<div><label class="fl">Buyurtmachi</label><input class="inp" name="customer" value="${esc(p.customer || '')}"></div>`}
       <div><label class="fl">Loyiha tashkiloti</label><input class="inp" name="designOrg" value="${esc(p.designOrg || '')}"></div>
       <div><label class="fl">Subloyiha tashkiloti</label><input class="inp" name="subOrg" value="${esc(p.subOrg || '----------')}"></div>
@@ -828,7 +844,7 @@ function readProjectForm(f) {
   for (const k of ['name', 'short', 'customer', 'designOrg', 'subOrg', 'reviewed', 'status', 'number', 'chiefExpert', 'specialist', 'phone', 'customerId']) o[k] = String(fd.get(k) || '').trim();
   // ro'yxatdagi buyurtmachi tanlansa: nomi o'shandan, raqam bo'sh bo'lsa — avtomatik
   if (!custOn() || !f.elements.customerId) delete o.customerId;
-  if (o.customerId) { const c = userById(o.customerId); if (c) o.customer = c.fullName; if (!o.number) o.number = nextWorkNo(o.customerId); } else delete o.customerId;
+  if (o.customerId) { const c = userById(o.customerId); if (c) o.customer = c.fullName; if (!o.number) o.number = nextWorkNo(o.customerId); }
   o.date = fd.get('date') ? new Date(fd.get('date') + 'T12:00:00').getTime() : Date.now();
   return o;
 }
@@ -838,12 +854,18 @@ function openProjectModal(existing) {
   ov.querySelector('form').onsubmit = async e => {
     e.preventDefault();
     const o = readProjectForm(e.target);
-    if (existing) { await saveDoc('project', existing.id, { ...existing.data, ...o, updatedBy: S.user.id, updatedByName: S.user.shortName }); }
+    if (custOn() && o.number && /^\d+\s*\/\s*\d+$/.test(o.number) && noTaken(o.number, existing && existing.id)) return toast(`⚠️ № ${o.number} raqami boshqa ishga berilgan. Bo‘sh raqam: ${nextWorkNo(o.customerId)}`, 6000);
+    if (existing) {
+      const was = (getDoc(existing.id) || existing).data;
+      // eski ishga buyurtmachi biriktirilsa — ish darhol qabul qilingan bo'ladi (aks holda ariza deb yashirinib qoladi)
+      if (o.customerId && !was.qabul) o.qabul = { at: Date.now(), by: S.user.id, byName: S.user.shortName };
+      await saveDoc('project', existing.id, { ...was, ...o, updatedBy: S.user.id, updatedByName: S.user.shortName }); }
     else {
       const id = nid('p'); const now = Date.now();
       // chastlarga biriktirilgan (standart) ekspertlar shu ishga qotiriladi; ishning ekspertlari — ularning yig'indisi
       const asg = sections().map(sc => ({ sid: sc.id, c: secDefAt(sc.id, now).filter(x => userById(x)) })).filter(x => x.c.length);
       const experts = [...new Set(asg.flatMap(x => x.c))];
+      if (!o.customerId) delete o.customerId;
       if (o.customerId && custOn()) o.qabul = { at: now, by: S.user.id, byName: S.user.shortName };   // xodim qo'shgan ish — darhol qabul qilingan
       await saveDoc('project', id, { ...o, experts, currentRound: 1, ready: false, createdBy: S.user.id, createdByName: S.user.shortName, createdAt: now, updatedBy: S.user.id, updatedByName: S.user.shortName });
       await saveDoc('round', `${id}:r1`, { projectId: id, n: 1, comment: '', createdAt: now, closed: false });
@@ -962,8 +984,8 @@ function itemHtml(it, i, secName, isCur) {
         <button class="btn ghost sm" data-act="copy" data-id="${esc(it.id)}">📋 Nusxa olish</button></div>
     </div>
     <div class="rv">
-      <button class="btn ${st === 'ok' ? 'on-ok' : ''}" ${isCur ? `data-act="status" data-s="ok" data-id="${esc(it.id)}"` : 'disabled'} title="Tuzatilgan">✓</button>
-      <button class="btn ${st === 'x' ? 'on-x' : ''}" ${isCur ? `data-act="status" data-s="x" data-id="${esc(it.id)}"` : 'disabled'} title="Tuzatilmagan">✗</button>
+      <button class="btn ${st === 'ok' ? 'on-ok' : ''}" ${isCur && canMark(it) ? `data-act="status" data-s="ok" data-id="${esc(it.id)}"` : 'disabled'} title="${esc(markTip(it, 'Tuzatilgan'))}">✓</button>
+      <button class="btn ${st === 'x' ? 'on-x' : ''}" ${isCur && canMark(it) ? `data-act="status" data-s="x" data-id="${esc(it.id)}"` : 'disabled'} title="${esc(markTip(it, 'Tuzatilmagan'))}">✗</button>
     </div>
   </div>`;
 }
@@ -996,7 +1018,8 @@ async function undoRound() {
   if (rNew) await saveDoc('round', rNew.id, rNew.data, true);
   const rPrev = roundDoc(p.id, cur - 1);
   if (rPrev) await saveDoc('round', rPrev.id, { ...rPrev.data, closed: false, closedAt: null });
-  await saveDoc('project', p.id, { ...p.data, currentRound: cur - 1, forcedReady: rNew ? !!rNew.data.prevForced : !!p.data.forcedReady, ready: rNew ? !!rNew.data.prevReady : true, readyAt: rNew ? rNew.data.prevReadyAt || null : p.data.readyAt || null, updatedBy: S.user.id, updatedByName: S.user.shortName });
+  const cs = { ...(p.data.custSent || {}) }; delete cs[cur];   // bekor qilingan bosqich qayta ochilsa, buyurtmachiga o'zi ochilib qolmasin
+  await saveDoc('project', p.id, { ...p.data, custSent: cs, currentRound: cur - 1, forcedReady: rNew ? !!rNew.data.prevForced : !!p.data.forcedReady, ready: rNew ? !!rNew.data.prevReady : true, readyAt: rNew ? rNew.data.prevReadyAt || null : p.data.readyAt || null, updatedBy: S.user.id, updatedByName: S.user.shortName });
   S.roundView = null; render(); toast(`${cur - 1}-zamechaniya qayta tiklandi`);
 }
 // Loyihani o'chirish: admin yoki loyihani yaratgan ekspert (boshqa ekspert hali o'zgartirish kiritmagan bo'lsa)
@@ -1054,8 +1077,8 @@ function refreshSectionModal(first) {
     <div class="mbody ${ED ? '' : 'ro'}">
       <div class="mleft">
         <h2 style="font-size:15px">Berilgan zamechaniyalar (${items.length})</h2>
-        ${LOCK ? '<div class="lockmsg">🔒 Bu ish «Tayyor». Zamechaniyalarni o‘zgartirish faqat admin uchun. Siz faqat ✓/✗ belgilay olasiz.</div>' : ''}
-        ${items.length && !RO ? (MARKS ? '<div class="small muted" style="margin:-6px 0 10px">Loyihachi tuzatib qaytarganda: tuzatilgan — ✓, tuzatilmagan — ✗</div>' : '<div class="small muted" style="margin:-6px 0 10px">✓/✗ belgilari zamechaniya «Tayyor» deb belgilangandan keyin chiqadi.</div>') : ''}
+        ${LOCK ? '<div class="lockmsg">🔒 Bu ish «Tayyor». Zamechaniyalarni o‘zgartirish faqat admin uchun. Siz faqat o‘zingiz bergan zamechaniyalarga ✓/✗ belgilay olasiz.</div>' : ''}
+        ${items.length && !RO ? (MARKS ? '<div class="small muted" style="margin:-6px 0 10px">Loyihachi tuzatib qaytarganda: tuzatilgan — ✓, tuzatilmagan — ✗. Har kim faqat o‘zi bergan zamechaniyani tekshiradi.</div>' : '<div class="small muted" style="margin:-6px 0 10px">✓/✗ belgilari zamechaniya «Tayyor» deb belgilangandan keyin chiqadi.</div>') : ''}
         <div class="items">${items.map((it, i) => SM.editing === it.id ? `
           <div class="item"><div class="no">${i + 1}</div><div class="grow">
             <textarea class="inp" id="editText">${esc(keep && keep.edit != null ? keep.edit : it.data.text)}</textarea>
@@ -1072,8 +1095,8 @@ function refreshSectionModal(first) {
               <button class="btn ghost sm" data-act="del-item" data-id="${esc(it.id)}">🗑</button>`}</div>
           </div>
           ${MARKS ? `<div class="rv">
-            <button class="btn ${it.data.status === 'ok' ? 'on-ok' : ''}" ${RO ? 'disabled' : `data-act="status" data-s="ok" data-id="${esc(it.id)}"`} title="Tuzatilgan">✓</button>
-            <button class="btn ${it.data.status === 'x' ? 'on-x' : ''}" ${RO ? 'disabled' : `data-act="status" data-s="x" data-id="${esc(it.id)}"`} title="Tuzatilmagan">✗</button>
+            <button class="btn ${it.data.status === 'ok' ? 'on-ok' : ''}" ${RO || !canMark(it) ? 'disabled' : `data-act="status" data-s="ok" data-id="${esc(it.id)}"`} title="${esc(markTip(it, 'Tuzatilgan'))}">✓</button>
+            <button class="btn ${it.data.status === 'x' ? 'on-x' : ''}" ${RO || !canMark(it) ? 'disabled' : `data-act="status" data-s="x" data-id="${esc(it.id)}"`} title="${esc(markTip(it, 'Tuzatilmagan'))}">✗</button>
           </div>` : ''}</div>          `).join('') || '<div class="muted small">Hali yo‘q</div>'}</div>
 
         ${!ED ? '' : `<div class="composer">
@@ -2731,7 +2754,7 @@ document.addEventListener('click', async e => {
   else if (a === 'cu-new') cuOpen({ custNew: true });
   else if (a === 'cu-home') cuClose();
   else if (a === 'cu-f') { S.custF = id; render(); }
-  else if (a === 'cu-prof') cuOpen({ custProf: true });
+  else if (a === 'cu-prof') { const nf = $('#cuNewForm'); S.cuDraft = nf ? Object.fromEntries(new FormData(nf)) : null; cuOpen({ custProf: true }); }
   else if (a === 'cu-open') { cuOpen({ custPid: id }); custMarkSeen(id); }
   else if (a === 'cu-copy') { copyText(el.dataset.code || ''); }
   else if (a === 'cu-word') { if (S.custPid) { S.projectId = S.custPid; makePdf(+el.dataset.n); custMarkSeen(S.custPid, +el.dataset.n, true); } }
@@ -2752,6 +2775,8 @@ document.addEventListener('click', async e => {
   else if (a === 'profile') openProfile();
   else if (a === 'go-custs') { go({ view: 'custs' }); loadUsers().then(render); }
   else if (a === 'cl-link') { copyText(custPageUrl()); }
+  else if (a === 'cl-add') custAdd();
+  else if (a === 'cl-pass') custNewPass(id);
   else if (a === 'cl-toggle') { const u = userById(id); if (u) custUpd(id, { active: !u.active }, u.active ? 'Bloklandi' : 'Faollashtirildi'); }
   else if (a === 'cl-edit') { custEdit(id); }
   else if (a === 'go-people') { go({ view: 'people' }); loadUsers().then(render); }
@@ -2892,7 +2917,7 @@ document.addEventListener('click', async e => {
     const p = getDoc(S.projectId); if (!p || !canForceReady()) return; const n = p.data.currentRound || 1;
     const cs = { ...(p.data.custSent || {}) }; const on = !cs[n];
     const cnt = itemsOf(p.id, n).length;
-    if (on && !await confirmBox(`${n}-zamechaniya (${cnt} ta) buyurtmachiga yuborilsinmi? Shundan keyin buyurtmachi ularni kabinetida ko‘radi va Word yuklab oladi.`, '📤 Yuborish')) return;
+    if (on && !await confirmBox(`${n}-zamechaniya (${cnt} ta) buyurtmachiga yuborilsinmi? Shundan keyin buyurtmachi ularni kabinetida ko‘radi va PDF yuklab oladi.`, '📤 Yuborish')) return;
     if (!on && !await confirmBox('Buyurtmachiga yuborish bekor qilinsinmi? Buyurtmachi bu zamechaniyalarni boshqa ko‘rmaydi.', 'Bekor qilish', true)) return;
     if (on) cs[n] = { at: Date.now(), by: S.user.shortName }; else delete cs[n];
     await saveDoc('project', p.id, { ...p.data, custSent: cs, forcedReady: on ? true : false, forcedBy: on ? S.user.shortName : null, updatedBy: S.user.id, updatedByName: S.user.shortName });
@@ -2903,7 +2928,8 @@ document.addEventListener('click', async e => {
   else if (a === 'word-any') { const p = getDoc(S.projectId); if (p && !p.data.ready && !canRemark() && !isWriter()) return toast('Word hamma ekspert tayyor bo‘lgandan keyin ochiladi'); makeWord(+el.dataset.n); }
   else if (a === 'open-section') openSection(id);
   else if (a === 'status') {
-    const it = getDoc(id); const s = el.dataset.s;
+    const it = getDoc(id); const s = el.dataset.s; if (!it) return;
+    if (!canMark(it)) return toast(`Bu zamechaniyani faqat muallifi (${it.data.authorName || '—'}) tekshiradi`, 4000);
     await saveDoc('item', id, { ...it.data, status: it.data.status === s ? null : s, checkedBy: S.user.shortName, checkedAt: Date.now() });
     await touchProject(it.data.projectId); render();
   }
@@ -3194,6 +3220,7 @@ const xfileDoc = pid => getDoc(`xf:${pid}`);
 // buyurtmachi zamechaniyani bosh ekspert «📤 Buyurtmachiga yuborish» ni bosgandan keyin ko'radi
 const released = (p, r) => { const cur = p.data.currentRound || 1; return r < cur || (r === cur && (p.data.customerId && custOn() ? !!(p.data.custSent || {})[r] : !!p.data.ready)); };
 // Ish raqami: 001/01 — «/» dan oldin ishning umumiy tartib raqami, keyin buyurtmachining tartib raqami
+const noTaken = (no, exceptId) => { const k = String(no || '').replace(/\s+/g, '').split('/')[0].replace(/^0+/, ''); return !!k && allProjects().some(p => p.id !== exceptId && /^\s*\d+\s*\//.test(String(p.data.number || '')) && String(p.data.number).replace(/\s+/g, '').split('/')[0].replace(/^0+/, '') === k); };
 function nextWorkNo(customerId) {
   let mx = 0;
   for (const p of allProjects()) { const m = /^(\d+)\s*\//.exec(String(p.data.number || '')); if (m) mx = Math.max(mx, +m[1]); }
@@ -3220,6 +3247,7 @@ function custSteps(p) {
     return L;
   }
   L.push({ st: 'done', t: 'Qabul qilindi', sub: `${cuDate(p.data.qabul.at)} · Hujjat raqami: № ${p.data.number || '—'}` });
+  if (p.data.cancel) { L.push({ st: 'cur', bad: true, t: 'Ish to‘xtatilgan (отказ)', sub: `${cuDate(p.data.cancel.at)} · Batafsil ma’lumot uchun tashkilot bilan bog‘laning` }); if (xf) L.push({ st: 'done', ok: true, t: 'Xulosa', sub: cuDate(xf.data.at), act: 'xfile' }); return L; }
   let open = false;
   for (let r = 1; r <= cur; r++) {
     if (r > 1) { const c = cresDoc(p.id, r); L.push({ st: 'done', t: `Tuzatilgan hujjatlar qabul qilindi (${r}-bosqich)`, sub: c ? cuDate(c.data.at) : '' }); }
@@ -3330,7 +3358,11 @@ async function custProfSave(form) {
     const u = await trpc('zam_cust_self', { p_org: String(f.org || '').trim(), p_person: String(f.person || '').trim(), p_phone: String(f.phone || '').trim(),
       p_inn: String(f.inn || '').trim(), p_login: String(f.login || '').trim(), p_old: String(f.oldPass || ''), p_new: String(f.newPass || '') });
     S.user = { ...S.user, ...u }; await IDB.put('kv', 'session', { token: S.token, user: S.user });
-    scheduleSync(100); toast('✅ Ma’lumotlaringiz saqlandi', 4000); cuClose();
+    scheduleSync(100); toast('✅ Ma’lumotlaringiz saqlandi', 4000);
+    // yangi ish formasidan kelgan bo'lsa — yozilganlari bilan o'sha formaga qaytamiz
+    const dr = S.cuDraft; S.cuDraft = null;
+    if (dr) { cuOpen({ custNew: true }); const nf = $('#cuNewForm'); if (nf) for (const [k, v] of Object.entries(dr)) if (nf.elements[k]) nf.elements[k].value = v; }
+    else cuClose();
   } catch (e) { if (err) err.textContent = e.status ? e.message : 'Serverga ulanib bo‘lmadi — internetni tekshiring'; }
 }
 function viewCustNew() {
@@ -3493,7 +3525,7 @@ async function xfileDownload(pid) {
 }
 
 // ---- buyurtmachilar ro'yxati va shaxsiy havolalar (admin, Rahbar, Boshqaruvchi) ----
-const SITE_URL = 'https://mrtuzilma.github.io/ekspertiza18/';
+const SITE_URL = 'https://smbe3058335364-boop.github.io/Zamechaniya/';
 // buyurtmachilar sahifasi: …/ekspertiza18/?mijoz (xodimlar sahifasidan alohida)
 S.custMode = (() => { try { return new URLSearchParams(location.search).has('mijoz'); } catch (e) { return false; } })();
 function siteBase() {
@@ -3511,7 +3543,7 @@ function custStats() {
     const c = p.data.customerId; if (!c) continue;
     const x = m[c] || (m[c] = { all: 0, work: 0, done: 0, rad: 0, wait: 0, last: 0 });
     x.all++; x.last = Math.max(x.last, p.data.createdAt || 0);
-    if (p.data.rad) x.rad++;
+    if (p.data.rad || p.data.cancel) x.rad++;
     else if (!p.data.qabul) x.wait++;
     else if (xfileDoc(p.id) || p.data.uploaded) x.done++;
     else x.work++;
@@ -3526,18 +3558,19 @@ function viewCusts() {
   const q = norm(S.custQ || ''); const list = q ? L.filter(({ u }) => norm(`${u.fullName} ${u.inn || ''} ${u.phone || ''} ${u.custNo || ''}`).includes(q)) : L;
   const T = L.reduce((a, { st }) => ({ all: a.all + st.all, work: a.work + st.work, done: a.done + st.done, rad: a.rad + st.rad }), { all: 0, work: 0, done: 0, rad: 0 });
   return `<main>
-    <h1>🏢 Buyurtmachilar</h1>
-    <div class="card cl-linkcard"><div class="grow"><b>Buyurtmachilar uchun kirish havolasi</b><div class="small muted">${esc(custPageUrl())} — shu havolani buyurtmachiga yuboring. U o‘zi ro‘yxatdan o‘tib, raqam oladi.</div></div>
+    <div class="row wrap" style="justify-content:space-between;gap:10px;align-items:center;margin-bottom:14px"><h1 style="margin:0">🏢 Buyurtmachilar</h1>${E ? '<button class="btn primary" data-act="cl-add">＋ Buyurtmachi qo‘shish</button>' : ''}</div>
+    <div class="card cl-linkcard"><div class="grow"><b>Buyurtmachilar uchun kirish havolasi</b><div class="small muted">${esc(custPageUrl())} — shu havolani buyurtmachiga yuboring. U o‘zi ro‘yxatdan o‘tadi yoki siz bergan login va parol bilan kiradi.</div></div>
       <button class="btn sm primary" data-act="cl-link">📋 Nusxalash</button></div>
     <div class="cl-sum"><span><b>${L.length}</b> buyurtmachi</span><span><b>${T.all}</b> ish</span><span class="w"><b>${T.work}</b> jarayonda</span><span class="d"><b>${T.done}</b> tayyor</span><span class="r"><b>${T.rad}</b> rad etilgan</span></div>
     <div class="cl-head"><input class="inp" id="custQ" placeholder="🔍 Firma, INN yoki telefon…" value="${esc(S.custQ || '')}">
       <select class="inp" id="custSort"><option value="all" ${sort === 'all' ? 'selected' : ''}>Ko‘p ish yuborganlar oldinda</option><option value="no" ${sort === 'no' ? 'selected' : ''}>Raqam bo‘yicha</option></select></div>
     <div class="cl-list">${list.map(({ u, st }, i) => { const t = custTier(st.all); return `<div class="cl-row ${u.active === false ? 'off' : ''}">
       <span class="cl-no" title="Buyurtmachi raqami">${esc(String(u.custNo || '–').padStart(2, '0'))}</span>
-      <span class="cl-name"><b>${esc(u.fullName)}</b><small>${[u.inn ? 'INN ' + esc(u.inn) : '', u.phone ? esc(u.phone) : '', st.last ? 'oxirgi ish ' + esc(dayOf(st.last)) : '', u.active === false ? '<i>bloklangan</i>' : ''].filter(Boolean).join(' · ')}</small></span>
+      <span class="cl-name"><b>${esc(u.fullName)}</b><small>${[u.inn ? 'INN ' + esc(u.inn) : '', u.phone ? esc(u.phone) : '', E && u.login ? 'login: <span class="nolat">' + esc(u.login) + '</span>' : '', st.last ? 'oxirgi ish ' + esc(dayOf(st.last)) : '', u.active === false ? '<i>bloklangan</i>' : ''].filter(Boolean).join(' · ')}</small></span>
       <span class="cl-tier t${TIERS.indexOf(t)}" title="Sodiqlik darajasi: ${st.all} ta ish">${t[2]} ${t[1]}</span>
       <span class="cl-st" title="Jami / jarayonda / tayyor / rad etilgan${st.wait ? ' / qabul kutilmoqda' : ''}"><b>${st.all}</b><i class="w">${st.work}</i><i class="d">${st.done}</i><i class="r">${st.rad}</i>${st.wait ? `<i class="n">+${st.wait}</i>` : ''}</span>
-      ${E ? `<button class="btn sm icon" data-act="cl-edit" data-id="${esc(u.id)}" title="Tahrirlash" aria-label="Tahrirlash">✏️</button>
+      ${E ? `<button class="btn sm icon" data-act="cl-pass" data-id="${esc(u.id)}" title="Yangi parol berish" aria-label="Yangi parol berish">🔑</button>
+      <button class="btn sm icon" data-act="cl-edit" data-id="${esc(u.id)}" title="Tahrirlash" aria-label="Tahrirlash">✏️</button>
       <button class="btn sm icon" data-act="cl-toggle" data-id="${esc(u.id)}" title="${u.active === false ? 'Faollashtirish' : 'Bloklash'}" aria-label="${u.active === false ? 'Faollashtirish' : 'Bloklash'}">${u.active === false ? '✅' : '⛔'}</button>` : ''}
     </div>`; }).join('') || '<div class="empty">Hali buyurtmachi ro‘yxatdan o‘tmagan</div>'}</div>
     <div class="small muted" style="margin-top:8px">Sodiqlik darajasi yuborilgan ishlar soniga qarab: 🌱 Yangi · 👍 Doimiy (3+) · ⭐ Sodiq (5+) · 💎 VIP (10+)</div>
@@ -3547,16 +3580,70 @@ async function custUpd(id, patch, msg) {
   try { await trpc('zam_cust_update', { p_id: id, p_patch: patch }); live.send('users'); await loadUsers(); render(); toast(msg || 'Saqlandi', 3000); }
   catch (e) { toast('⚠️ ' + e.message, 5000); }
 }
+// o'qilishi oson tasodifiy parol (0/O, 1/l kabi chalkash belgilarsiz)
+function genPass(n = 8) { const A = 'abcdefghkmnpqrstuvwxyz23456789'; const r = new Uint32Array(n); crypto.getRandomValues(r); return [...r].map(x => A[x % A.length]).join(''); }
+function custAccessText(o) { return `${custOrgName()}\nBuyurtmachi kabinetiga kirish:\n${custPageUrl()}\nLogin: ${o.login}\nParol: ${o.password}`; }
+// parol faqat shu yerda bir marta ko'rinadi — bazada ochiq holda saqlanmaydi
+function custAccessCard(o) {
+  const ov = modal(`<h2>✅ Kirish ma’lumotlari tayyor</h2>
+    <div class="cl-acc"><div><span>Buyurtmachi</span><b>${esc(o.org)}</b></div><div><span>Havola</span><b class="nolat">${esc(custPageUrl())}</b></div>
+      <div><span>Login</span><b class="nolat" id="accLogin">${esc(o.login)}</b></div><div><span>Parol</span><b class="nolat" id="accPass">${esc(o.password)}</b></div></div>
+    <div class="small muted">Nusxalab, buyurtmachiga Telegram yoki SMS orqali yuboring. Parol keyin ko‘rinmaydi — kerak bo‘lsa, 🔑 orqali yangisini berasiz.</div>
+    <div class="actions" style="justify-content:flex-end"><button class="btn" data-close>Yopish</button><button class="btn primary" data-copy>📋 Hammasini nusxalash</button></div>`);
+  ov.querySelector('[data-close]').onclick = () => ov.remove();
+  ov.querySelector('[data-copy]').onclick = () => toast(clip(custAccessText(o)) ? '📋 Nusxalandi — endi buyurtmachiga yuboring' : 'Nusxa olib bo‘lmadi — qo‘lda ko‘chiring', 4000);
+}
+function custAdd() {
+  if (!canManageCust()) return;
+  const ov = modal(`<h2>Yangi buyurtmachi</h2><form id="clAdd" autocomplete="off">
+    <label class="fl">Firma nomi *</label><input class="inp" name="org" required maxlength="200">
+    <label class="fl">Telefon *</label><input class="inp" name="phone" type="tel" required maxlength="30" placeholder="+998 __ ___ __ __">
+    <label class="fl">Mas’ul shaxs (F.I.Sh.)</label><input class="inp" name="person" maxlength="120">
+    <label class="fl">INN (STIR)</label><input class="inp" name="inn" inputmode="numeric" maxlength="20">
+    <label class="fl">Login *</label><input class="inp" name="login" required maxlength="40" autocomplete="off">
+    <label class="fl">Parol * <span class="muted small">(kamida 4 belgi)</span></label><div class="row" style="gap:8px"><input class="inp grow" name="password" required minlength="4" autocomplete="new-password" value="${genPass()}"><button type="button" class="btn" data-gen title="Boshqa parol yaratish">🎲</button></div>
+    <div class="err" id="clAddErr"></div>
+    <div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-close>Bekor qilish</button><button class="btn primary">Qo‘shish</button></div></form>`);
+  const F = ov.querySelector('form'); let touched = false;
+  F.elements.login.oninput = () => { touched = true; };
+  // login taklifi: firma nomidan
+  F.elements.org.oninput = () => { if (touched) return; const w = F.elements.org.value.toLowerCase().replace(/[ʻʼ‘’'`"«»]/g, '').replace(/\b(mchj|ooo|xk|aj|ok|yatt|qmj|llc)\b/g, ' ').match(/[a-z0-9]+/g) || [];
+    let l = (w[0] || '').slice(0, 14); if (l && S.users.some(u => String(u.login || '').toLowerCase() === l)) l += Math.floor(10 + Math.random() * 90); F.elements.login.value = l; };
+  ov.querySelector('[data-gen]').onclick = () => { F.elements.password.value = genPass(); };
+  ov.querySelector('[data-close]').onclick = () => ov.remove();
+  F.onsubmit = async e => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(F)); const err = ov.querySelector('#clAddErr'); err.textContent = ''; const btn = F.querySelector('.btn.primary'); btn.disabled = true;
+    try {
+      const u = await trpc('zam_cust_create', { p_login: f.login.trim(), p_password: f.password, p_org: f.org.trim(), p_phone: f.phone.trim(), p_person: (f.person || '').trim(), p_inn: (f.inn || '').trim() });
+      ov.remove(); live.send('users'); await loadUsers(); render();
+      custAccessCard({ org: u.fullName, login: u.login, password: f.password });
+    } catch (x) { btn.disabled = false; err.textContent = x.status ? x.message : 'Serverga ulanib bo‘lmadi — internetni tekshiring'; }
+  };
+}
+async function custNewPass(id) {
+  const u = userById(id); if (!u || !canManageCust()) return;
+  if (!await confirmBox(`«${u.fullName}» uchun yangi parol yaratilsinmi? Eski paroli ishlamay qoladi va u kabinetga yangi parol bilan qayta kiradi.`, '🔑 Yangi parol')) return;
+  const password = genPass();
+  try { const r = await trpc('zam_cust_update', { p_id: id, p_patch: { password } }); custAccessCard({ org: r.fullName, login: r.login, password }); }
+  catch (e) { toast('⚠️ ' + e.message, 5000); }
+}
 function custEdit(id) {
   const u = userById(id); if (!u) return;
-  const ov = modal(`<h2>Buyurtmachi</h2><form id="clEdit">
-    <label class="fl">Firma nomi</label><input class="inp" name="org" required value="${esc(u.fullName)}">
-    <label class="fl">INN (STIR)</label><input class="inp" name="inn" value="${esc(u.inn || '')}">
-    <label class="fl">Telefon</label><input class="inp" name="phone" value="${esc(u.phone || '')}">
-    <label class="fl">Yangi parol <span class="muted small">(parolini unutgan bo‘lsa; bo‘sh qolsa — o‘zgarmaydi)</span></label><input class="inp" name="password" autocomplete="new-password">
-    <div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-close>Bekor qilish</button><button class="btn primary">Saqlash</button></div></form>`);
+  const ov = modal(`<h2>Buyurtmachi</h2><form id="clEdit" autocomplete="off">
+    <label class="fl">Firma nomi *</label><input class="inp" name="org" required maxlength="200" value="${esc(u.fullName)}">
+    <label class="fl">Mas’ul shaxs (F.I.Sh.)</label><input class="inp" name="person" maxlength="120" value="${esc(u.shortName && u.shortName !== u.fullName ? u.shortName : '')}">
+    <label class="fl">Telefon</label><input class="inp" name="phone" type="tel" maxlength="30" value="${esc(u.phone || '')}">
+    <label class="fl">INN (STIR)</label><input class="inp" name="inn" maxlength="20" value="${esc(u.inn || '')}">
+    <label class="fl">Login *</label><input class="inp" name="login" required maxlength="40" value="${esc(u.login || '')}" autocomplete="off">
+    <div class="err" id="clEditErr"></div>
+    <div class="actions"><button type="button" class="btn" data-pass>🔑 Yangi parol berish</button><span class="grow"></span><button type="button" class="btn" data-close>Bekor qilish</button><button class="btn primary">Saqlash</button></div></form>`);
   ov.querySelector('[data-close]').onclick = () => ov.remove();
-  ov.querySelector('form').onsubmit = async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); ov.remove(); await custUpd(id, { org: f.org, inn: f.inn, phone: f.phone, ...(f.password && f.password.length >= 4 ? { password: f.password } : {}) }, f.password ? 'Saqlandi — yangi parolni buyurtmachiga ayting' : 'Saqlandi'); };
+  ov.querySelector('[data-pass]').onclick = () => { ov.remove(); custNewPass(id); };
+  ov.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const err = ov.querySelector('#clEditErr'); err.textContent = '';
+    try { await trpc('zam_cust_update', { p_id: id, p_patch: { org: f.org, person: f.person, inn: f.inn, phone: f.phone, login: f.login } }); ov.remove(); live.send('users'); await loadUsers(); render(); toast('Saqlandi', 3000); }
+    catch (x) { err.textContent = x.status ? x.message : 'Serverga ulanib bo‘lmadi — internetni tekshiring'; }
+  };
 }
 // ---- xodimlar tomoni ----
 function arizaBanner() {
@@ -3597,7 +3684,10 @@ function arizaAccept(pid) {
   ov.querySelector('form').onsubmit = async e => {
     e.preventDefault(); const fd = new FormData(e.target);
     const number = String(fd.get('number') || '').trim(); if (!number) return;
-    await startWork(pid, { ...p.data, name: String(fd.get('name') || '').trim() || p.data.name, number, qabul: { at: Date.now(), by: S.user.id, byName: S.user.shortName } });
+    const now = S.docs.get(pid) || p;   // oyna ochiq turganda boshqa rahbar qabul qilgan yoki buyurtmachi o'zgartirgan bo'lishi mumkin
+    if (now.data.qabul || now.data.rad) { ov.remove(); render(); return toast(now.data.qabul ? 'Bu ariza allaqachon qabul qilingan' : 'Bu ariza rad etilgan', 5000); }
+    if (noTaken(number, pid)) return toast(`⚠️ № ${number} raqami boshqa ishga berilgan. Bo‘sh raqam: ${nextWorkNo(p.data.customerId)}`, 6000);
+    await startWork(pid, { ...now.data, name: String(fd.get('name') || '').trim() || p.data.name, number, qabul: { at: Date.now(), by: S.user.id, byName: S.user.shortName } });
     ov.remove(); toast(`✅ Qabul qilindi: № ${number}`); go({ view: 'project', projectId: pid, roundView: null });
   };
 }
@@ -3606,7 +3696,7 @@ function arizaReject(pid) {
   const ov = modal(`<h2>Arizani rad etish</h2><div class="small muted">${esc(p.data.name || '')}</div>
     <label class="fl">Sababi (buyurtmachi ko‘radi)</label><input class="inp" id="radWhy" placeholder="Masalan: hujjatlar to‘liq emas">
     <div class="actions" style="justify-content:flex-end"><button class="btn" data-a="no">Bekor qilish</button><button class="btn red" data-a="ok">Rad etish</button></div>`);
-  ov.onclick = async e => { const a = e.target.closest('[data-a]'); if (!a) return; if (a.dataset.a === 'ok') { await saveDoc('project', pid, { ...p.data, rad: { at: Date.now(), by: S.user.id, reason: ov.querySelector('#radWhy').value.trim() } }); scheduleSync(200); render(); } ov.remove(); };
+  ov.onclick = async e => { const a = e.target.closest('[data-a]'); if (!a) return; if (a.dataset.a === 'ok') { const now = S.docs.get(pid) || p; if (now.data.qabul) { ov.remove(); return toast('Bu ariza allaqachon qabul qilingan', 5000); } await saveDoc('project', pid, { ...now.data, rad: { at: Date.now(), by: S.user.id, reason: ov.querySelector('#radWhy').value.trim() } }); scheduleSync(200); render(); } ov.remove(); };
 }
 function custInfoHtml(p) {
   if (!custOn() || !p.data.customerId) return '';
