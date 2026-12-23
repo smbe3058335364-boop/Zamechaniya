@@ -1170,8 +1170,8 @@ async function addItem() {
 
 // ---------- Word (lokal yasash — offline ham ishlaydi) ----------
 function b64ToBytes(b64) { const s = atob(b64); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
-async function makeWord(n) {
-  const p = getDoc(S.projectId); if (!p) return;
+async function makeWord(n, pid) {
+  const p = getDoc(pid || S.projectId); if (!p) return;
   toast('Word tayyorlanmoqda…');
   try {
     const items = []; const sn = Object.fromEntries(docs('section').map(x => [x.id, x.data.name]));
@@ -1193,8 +1193,8 @@ async function makeWord(n) {
 }
 
 // loyihachiga zamechaniya PDF holatda beriladi (ko'rinishi Word bilan bir xil)
-async function makePdf(n) {
-  const p = getDoc(S.projectId); if (!p) return;
+async function makePdf(n, pid) {
+  const p = getDoc(pid || S.projectId); if (!p) return;
   toast('PDF tayyorlanmoqda…');
   try {
     if (isCust() && (p.data.experts || []).some(id => !userById(id))) await loadUsers();
@@ -2772,13 +2772,13 @@ document.addEventListener('click', async e => {
   else if (a === 'cu-prof') { const nf = $('#cuNewForm'); S.cuDraft = nf ? Object.fromEntries(new FormData(nf)) : null; cuOpen({ custProf: true }); }
   else if (a === 'cu-open') { cuOpen({ custPid: id }); custMarkSeen(id); }
   else if (a === 'cu-copy') { copyText(el.dataset.code || ''); }
-  else if (a === 'cu-word') { if (S.custPid) { S.projectId = S.custPid; makePdf(+el.dataset.n); custMarkSeen(S.custPid, +el.dataset.n, true); } }
+  else if (a === 'cu-word') { if (S.custPid) { makePdf(+el.dataset.n, S.custPid); custMarkSeen(S.custPid, +el.dataset.n, true); } }
   else if (a === 'cu-filessent') { custFilesSent(+el.dataset.n || 1); }
   else if (a === 'cu-tg') { clip(el.dataset.code || ''); }
   else if (a === 'cu-xfile') { if (S.custPid) xfileDownload(S.custPid); }
   else if (a === 'ariza-ok') { arizaAccept(id); }
   else if (a === 'ariza-rad') { arizaReject(id); }
-  else if (a === 'xf-get') { xfileDownload(S.projectId); }
+  else if (a === 'xf-get') { xfileDownload(id || S.projectId); }
   else if (a === 'xf-del') { const xf = xfileDoc(S.projectId); if (xf && await confirmBox('Xulosa fayli o‘chirilsinmi? Loyihachi endi ko‘rmaydi.', 'O‘chirish', true)) { await saveDoc('xfile', xf.id, xf.data, true); scheduleSync(100); render(); } }
   else if (a === 'work-folder') { workFolder(+el.dataset.n); }
   else if (a === 'logout') { S.custInfo = undefined;
@@ -2790,6 +2790,13 @@ document.addEventListener('click', async e => {
   else if (a === 'profile') openProfile();
   else if (a === 'go-custs') { go({ view: 'custs' }); loadUsers().then(render); }
   else if (a === 'cl-link') { copyText(custPageUrl()); }
+  else if (a === 'cl-open') { S.clOpen = S.clOpen === id ? null : id; S.clF = 'all'; render(); }
+  else if (a === 'cl-f') { S.clF = id; render(); }
+  else if (a === 'cl-pdf') makePdf(+el.dataset.n, id);
+  else if (a === 'cl-word') makeWord(+el.dataset.n, id);
+  else if (a === 'cl-go') go({ view: 'project', projectId: id, roundView: null });
+  else if (a === 'cl-del') custDelete(id);
+  else if (a === 'cu-del') custSelfDelete();
   else if (a === 'cl-add') custAdd();
   else if (a === 'cl-pass') custNewPass(id);
   else if (a === 'cl-toggle') { const u = userById(id); if (u) custUpd(id, { active: !u.active }, u.active ? 'Bloklandi' : 'Faollashtirildi'); }
@@ -3367,7 +3374,27 @@ function viewCustProf() {
       <label class="fl">Joriy parolingiz * <small class="muted">(o‘zgarishlarni tasdiqlash uchun)</small></label><input class="inp" name="oldPass" type="password" required autocomplete="current-password">
       <div class="err" id="cuProfErr"></div>
       <button class="cu-btn">Saqlash</button>
-    </form></main>`;
+    </form>
+    <button type="button" class="cu-delacc" data-act="cu-del">🗑 Hisobimni o‘chirish</button></main>`;
+}
+// loyihachi o'z hisobini o'chiradi (joriy parol bilan)
+function custSelfDelete() {
+  const n = docs('project').filter(p => p.data.qabul).length, w = docs('project').length - n;
+  const ov = modal(`<h2>🗑 Hisobni o‘chirish</h2>
+    <p>Hisobingiz bazadan butunlay o‘chadi, bu login va parol bilan boshqa kira olmaysiz. Buni ortga qaytarib bo‘lmaydi.</p>
+    ${n ? `<p><b>${n} ta ishingiz ekspertizaga qabul qilingan.</b> Ular ekspertiza tashkilotida qoladi, lekin siz ularni ko‘rmaysiz — kerakli zamechaniya va xulosalarni avval yuklab oling.</p>` : ''}
+    ${w ? `<p>Hali qabul qilinmagan ${w} ta arizangiz o‘chiriladi.</p>` : ''}
+    <form id="cuDelForm"><label class="fl">Tasdiqlash uchun parolingiz</label><input class="inp" name="pw" type="password" required autocomplete="current-password"><div class="err" id="cuDelErr"></div>
+    <div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-close>Bekor qilish</button><button class="btn red">Hisobni o‘chirish</button></div></form>`);
+  ov.querySelector('[data-close]').onclick = () => ov.remove();
+  ov.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const err = ov.querySelector('#cuDelErr'); err.textContent = '';
+    try { await trpc('zam_cust_delete', { p_id: S.user.id, p_password: ov.querySelector('[name=pw]').value }); }
+    catch (x) { err.textContent = x.status ? x.message : 'Serverga ulanib bo‘lmadi — internetni tekshiring'; return; }
+    ov.remove(); S.token = null; S.user = null; S.custInfo = undefined; S.custProf = false; S.custNew = false; S.custPid = null; S.custSent = null;
+    await IDB.del('kv', 'session'); await IDB.del('kv', 'docsOwner'); await IDB.clear('docs'); await IDB.clear('outbox'); await IDB.put('kv', 'lastRev', 0); S.docs.clear(); S.lastRev = 0; S.outboxCount = 0;
+    S.view = 'login'; render(); toast('Hisobingiz o‘chirildi', 5000);
+  };
 }
 async function custProfSave(form) {
   const f = Object.fromEntries(new FormData(form)); const err = $('#cuProfErr'); if (err) err.textContent = '';
@@ -3569,6 +3596,36 @@ function custStats() {
   }
   return m;
 }
+// bitta loyihachining ishlari: holati, xulosasi va hamma bosqich zamechaniyalari shu yerdan olinadi
+const CLF = [['all', 'Hammasi'], ['wait', '📥 Ariza'], ['work', '🔵 Jarayonda'], ['done', '✅ O‘tgan'], ['rad', '⛔ Отказ']];
+const clCat = p => p.data.rad || p.data.cancel ? 'rad' : !p.data.qabul ? 'wait' : (xfileDoc(p.id) || p.data.uploaded) ? 'done' : 'work';
+function custWorksHtml(uid) {
+  const all = allProjects().filter(p => p.data.customerId === uid).sort((a, b) => (b.data.createdAt || 0) - (a.data.createdAt || 0));
+  if (!all.length) return '<div class="cl-works"><div class="muted small">Hali ish yuklamagan</div></div>';
+  const cnt = {}; all.forEach(p => { const c = clCat(p); cnt[c] = (cnt[c] || 0) + 1; }); const f = cnt[S.clF] ? S.clF : 'all';
+  const row = p => {
+    const d = p.data; const c = clCat(p); const cur = d.currentRound || 1; const xf = xfileDoc(p.id);
+    const why = d.rad ? d.rad.reason : d.cancel ? d.cancel.reason : '';
+    const st = d.rad ? `Ariza rad etilgan · ${cuDay(d.rad.at)}` : d.cancel ? `Отказ · ${cuDay(d.cancel.at)}` : c === 'wait' ? 'Qabul kutilmoqda' : c === 'done' ? `O‘tgan — xulosa berilgan · ${cuDay(xf ? xf.data.at : d.uploaded.at)}` : `Jarayonda · ${cur}-zamechaniya`;
+    const rounds = d.qabul ? Array.from({ length: cur }, (_, i) => i + 1).map(n => {
+      const k = itemsOf(p.id, n).length; const lock = n === cur && !d.ready && !(d.custSent || {})[n] && !canRemark();
+      return `<span class="cl-z ${k ? '' : 'no'}"><b>${n}-zamechaniya</b><small>${lock ? 'hali tayyor emas' : k ? k + ' ta' : 'zamechaniya yo‘q'}</small>${k && !lock ? `<button class="btn sm" data-act="cl-pdf" data-id="${esc(p.id)}" data-n="${n}" title="${n}-zamechaniyani PDF yuklab olish">⬇ PDF</button><button class="btn sm" data-act="cl-word" data-id="${esc(p.id)}" data-n="${n}" title="${n}-zamechaniyani Word yuklab olish">⬇ Word</button>` : ''}</span>`; }).join('') : '';
+    const xul = [xf ? `<button class="btn sm green" data-act="xf-get" data-id="${esc(p.id)}" title="${esc(xf.data.name || '')}">📄 Xulosa ⬇</button>` : '', (d.xulosaFiles || []).length ? `<button class="btn sm green" data-act="get-xulosa" data-id="${esc(p.id)}">📄 ${xf ? 'Imzolangan xulosa' : 'Xulosa'} ⬇</button>` : ''].join('');
+    return `<div class="cl-w ${c}"><div class="cl-w1"><span class="cu-no">${esc(d.number || d.code || '—')}</span><span class="grow"><b>${esc(d.short || d.name || '')}</b><small>${[d.short ? esc(d.name || '') : '', ownerOf(p) ? 'Buyurtmachi: ' + esc(ownerOf(p)) : '', 'yuklangan: ' + esc(cuDay(d.createdAt))].filter(Boolean).join(' · ')}</small></span>
+      <span class="cl-stt ${c}">${esc(st)}</span></div>
+      ${why ? `<div class="cl-why">Sababi: ${esc(why)}</div>` : ''}
+      ${rounds || xul || d.qabul ? `<div class="cl-files">${rounds}${xul}${d.qabul ? `<button class="btn ghost sm" data-act="cl-go" data-id="${esc(p.id)}">Ishni ochish ›</button>` : ''}</div>` : ''}</div>`;
+  };
+  return `<div class="cl-works">${Object.keys(cnt).length > 1 ? `<div class="cl-f">${CLF.filter(([k]) => k === 'all' || cnt[k]).map(([k, t]) => `<button class="btn sm ${f === k ? 'primary' : ''}" data-act="cl-f" data-id="${k}">${t} ${k === 'all' ? all.length : cnt[k]}</button>`).join('')}</div>` : ''}
+    ${all.filter(p => f === 'all' || clCat(p) === f).map(row).join('')}</div>`;
+}
+async function custDelete(id) {
+  const u = userById(id); if (!u || ROLE() !== 'admin') return;
+  const n = allProjects().filter(p => p.data.customerId === id && p.data.qabul).length;
+  if (!await confirmBox(`«${u.fullName}» bazadan butunlay o‘chirilsinmi? Login va paroli ishlamay qoladi, qabul qilinmagan arizalari o‘chadi.${n ? ` Qabul qilingan ${n} ta ishi, zamechaniya va xulosalari sizda qoladi (Ishlar ro‘yxatida).` : ''} Buni ortga qaytarib bo‘lmaydi.`, '🗑 O‘chirish', true)) return;
+  try { await trpc('zam_cust_delete', { p_id: id, p_password: '' }); if (S.clOpen === id) S.clOpen = null; live.send('users'); await syncAll(); await loadUsers(); render(); toast(`«${u.fullName}» o‘chirildi`, 4000); }
+  catch (e) { toast('⚠️ ' + e.message, 6000); }
+}
 function viewCusts() {
   const M = custStats(); const E = canManageCust();
   const L = S.users.filter(u => u.role === 'buyurtmachi').map(u => ({ u, st: M[u.id] || { all: 0, work: 0, done: 0, rad: 0, wait: 0, last: 0 } }));
@@ -3583,7 +3640,8 @@ function viewCusts() {
     <div class="cl-sum"><span><b>${L.length}</b> loyihachi</span><span><b>${T.all}</b> ish</span><span class="w"><b>${T.work}</b> jarayonda</span><span class="d"><b>${T.done}</b> tayyor</span><span class="r"><b>${T.rad}</b> rad etilgan</span></div>
     <div class="cl-head"><input class="inp" id="custQ" placeholder="🔍 Tashkilot, INN yoki telefon…" value="${esc(S.custQ || '')}">
       <select class="inp" id="custSort"><option value="all" ${sort === 'all' ? 'selected' : ''}>Ko‘p ish yuborganlar oldinda</option><option value="no" ${sort === 'no' ? 'selected' : ''}>Raqam bo‘yicha</option></select></div>
-    <div class="cl-list">${list.map(({ u, st }, i) => { const t = custTier(st.all); return `<div class="cl-row ${u.active === false ? 'off' : ''}">
+    <div class="cl-list">${list.map(({ u, st }, i) => { const t = custTier(st.all); const op = S.clOpen === u.id; return `<div class="cl-item ${op ? 'open' : ''}"><div class="cl-row ${u.active === false ? 'off' : ''}" data-act="cl-open" data-id="${esc(u.id)}" title="${op ? 'Yopish' : 'Bosing — yuklagan ishlari ro‘yxati'}">
+      <span class="cl-arr">${op ? '▾' : '▸'}</span>
       <span class="cl-no" title="Loyihachi raqami">${esc(String(u.custNo || '–').padStart(2, '0'))}</span>
       <span class="cl-name"><b>${esc(u.fullName)}</b><small>${[u.inn ? 'INN ' + esc(u.inn) : '', u.phone ? esc(u.phone) : '', E && u.login ? 'login: <span class="nolat">' + esc(u.login) + '</span>' : '', st.last ? 'oxirgi ish ' + esc(dayOf(st.last)) : '', u.active === false ? '<i>bloklangan</i>' : ''].filter(Boolean).join(' · ')}</small></span>
       <span class="cl-tier t${TIERS.indexOf(t)}" title="Sodiqlik darajasi: ${st.all} ta ish">${t[2]} ${t[1]}</span>
@@ -3591,7 +3649,8 @@ function viewCusts() {
       ${E ? `<button class="btn sm icon" data-act="cl-pass" data-id="${esc(u.id)}" title="Yangi parol berish" aria-label="Yangi parol berish">🔑</button>
       <button class="btn sm icon" data-act="cl-edit" data-id="${esc(u.id)}" title="Tahrirlash" aria-label="Tahrirlash">✏️</button>
       <button class="btn sm icon" data-act="cl-toggle" data-id="${esc(u.id)}" title="${u.active === false ? 'Faollashtirish' : 'Bloklash'}" aria-label="${u.active === false ? 'Faollashtirish' : 'Bloklash'}">${u.active === false ? '✅' : '⛔'}</button>` : ''}
-    </div>`; }).join('') || '<div class="empty">Hali loyihachi ro‘yxatdan o‘tmagan</div>'}</div>
+      ${ROLE() === 'admin' ? `<button class="btn sm icon" data-act="cl-del" data-id="${esc(u.id)}" title="Bazadan o‘chirish" aria-label="Bazadan o‘chirish">🗑</button>` : ''}
+    </div>${op ? custWorksHtml(u.id) : ''}</div>`; }).join('') || '<div class="empty">Hali loyihachi ro‘yxatdan o‘tmagan</div>'}</div>
     <div class="small muted" style="margin-top:8px">Sodiqlik darajasi yuborilgan ishlar soniga qarab: 🌱 Yangi · 👍 Doimiy (3+) · ⭐ Sodiq (5+) · 💎 VIP (10+)</div>
   </main>`;
 }
@@ -3718,19 +3777,19 @@ function arizaReject(pid) {
   ov.onclick = async e => { const a = e.target.closest('[data-a]'); if (!a) return; if (a.dataset.a === 'ok') { const now = S.docs.get(pid) || p; if (now.data.qabul) { ov.remove(); return toast('Bu ariza allaqachon qabul qilingan', 5000); } await saveDoc('project', pid, { ...now.data, rad: { at: Date.now(), by: S.user.id, reason: ov.querySelector('#radWhy').value.trim() } }); scheduleSync(200); render(); } ov.remove(); };
 }
 function custInfoHtml(p) {
-  if (!custOn() || !p.data.customerId) return '';
-  const u = userById(p.data.customerId); const cur = p.data.currentRound || 1; const mgr = ROLE() === 'admin' || isMgr();
+  if (!custOn() || !(p.data.customerId || p.data.exCustomerId)) return '';
+  const gone = !p.data.customerId; const u = userById(p.data.customerId); const cur = p.data.currentRound || 1; const mgr = ROLE() === 'admin' || isMgr();
   const res = []; for (let r = 2; r <= cur + 1; r++) { const c = cresDoc(p.id, r); if (c) res.push(`📨 ${r}-bosqich: loyihachi tuzatilgan hujjatlarni yubordi (${cuDate(c.data.at)}) — Telegram’dan oling`); }
   const xf = xfileDoc(p.id);
   return `<div class="card cust-info">
-    <div><b>👤 Loyihachi:</b> ${esc(designerOf(p))}${(p.data.phone || (u && u.phone)) ? ' · ' + esc(p.data.phone || u.phone) : ''}${p.data.code ? ' · ariza ' + esc(p.data.code) : ''}</div>
+    <div><b>👤 Loyihachi:</b> ${esc(designerOf(p))}${gone ? ' <span class="muted small">(hisobi o‘chirilgan)</span>' : ''}${(p.data.phone || (u && u.phone)) ? ' · ' + esc(p.data.phone || u.phone) : ''}${p.data.code ? ' · ariza ' + esc(p.data.code) : ''}</div>
     ${ownerOf(p) ? `<div class="small">🏢 Buyurtmachi: <b>${esc(ownerOf(p))}</b></div>` : ''}
     ${p.data.basisName || p.data.basisNo ? `<div class="small">📄 Asos hujjat: <b>${esc(p.data.basisName || '')}</b>${p.data.basisNo ? ' № ' + esc(p.data.basisNo) : ''}</div>` : ''}
     ${res.map(x => `<div class="cust-res">${esc(x)}</div>`).join('')}
     ${mgr ? (() => { const L = []; for (let r = 1; r <= cur; r++) { const c = getDoc(`cseen:${p.id}:${r}`); if (c) L.push(`${r}-zamechaniya: ${c.data.dlAt ? '⬇ yuklab oldi ' + cuDate(c.data.dlAt) : '👁 ko‘rdi ' + cuDate(c.data.seenAt)}`); } return L.length ? `<div class="small muted" style="margin-top:6px">${esc(L.join(' · '))}</div>` : ''; })() : ''}
     <div class="row wrap" style="gap:8px;margin-top:8px">
       ${xf ? `<button class="btn sm" data-act="xf-get">📄 Xulosa: ${esc(xf.data.name || '')}</button>` : ''}
-      ${mgr ? `<label class="btn sm primary">📤 ${xf ? 'Xulosani almashtirish' : 'Xulosani yuklash (loyihachi ko‘radi)'}<input type="file" id="xfInput" hidden></label>` : ''}
+      ${mgr && !gone ? `<label class="btn sm primary">📤 ${xf ? 'Xulosani almashtirish' : 'Xulosani yuklash (loyihachi ko‘radi)'}<input type="file" id="xfInput" hidden></label>` : ''}
       ${mgr && xf ? `<button class="btn sm red" data-act="xf-del">O‘chirish</button>` : ''}
     </div></div>`;
 }
